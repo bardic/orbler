@@ -1,0 +1,103 @@
+name: _auto-fix
+description: |
+  Apply automated fix based on failure classification.
+  Uses pattern-based fixes for common errors.
+  
+  Usage:
+    subworkflow: _auto-fix
+    variables:
+      failure_type: "<failure type from _verify-failure>"
+      error_output: "<original error output>"
+    on_output:
+      "FIX_APPLIED:*": use_result
+      "FIX_FAILED": handle_failure
+
+entry: select_fix_strategy
+
+prompts:
+  select_fix_strategy:
+    type: agent
+    agent: fixer
+    tools: [read, write, edit]
+    variables:
+      failure_type: "{{ .Variables.failure_type }}"
+      error_output: "{{ .Variables.error_output }}"
+    template: |
+      Select and apply appropriate fix strategy.
+      
+      Failure Type: {{ .Variables.failure_type }}
+      Error Output:
+      {{ .Variables.error_output }}
+      
+      Fix Strategies:
+      - auto: Apply fix automatically (for compilation, lint)
+      - suggested: Suggest fix for review (for test, runtime)
+      - regenerate: Regenerate code (for logic errors)
+      - rollback: Rollback changes (for resource errors)
+      - skip: Skip this error (for timeouts)
+      
+      Select strategy based on failure type:
+      - compilation → auto
+      - test → suggested
+      - lint → auto
+      - runtime → suggested
+      - logic → regenerate
+      - timeout → skip
+      - resource → rollback
+      
+      Apply the fix and document changes:
+      ```
+      FIX_APPLIED: <description>
+      CHANGES:
+      - File: <file path>
+        Line: <line number>
+        Change: <description>
+        Before: <before code>
+        After: <after code>
+      VERIFICATION: <pass|fail>
+      NEXT_STEP: <retry|escalate|complete>
+      ```
+      
+      If fix cannot be applied:
+      ```
+      FIX_APPLIED: FAILED
+      REASON: <why fix failed>
+      ERROR_CONTEXT: <error context>
+      VERIFICATION: fail
+      NEXT_STEP: escalate
+      ```
+    output_schema:
+      type: structured_text
+      required_fields: [FIX_APPLIED, VERIFICATION, NEXT_STEP]
+      sentinel_format: "FIX_APPLIED: <COMPLETE|FAILED>"
+    on_output:
+      "FIX_APPLIED: Added*": fix_complete
+      "FIX_APPLIED: Fixed*": fix_complete
+      "FIX_APPLIED: FAILED": fix_failed
+      "VERIFICATION: pass": fix_complete
+      "VERIFICATION: fail": fix_failed
+
+  fix_complete:
+    type: agent
+    agent: coordinator
+    template: |
+      Fix applied successfully.
+      
+      Summary: {{ .Steps.select_fix_strategy.Data.FIX_APPLIED }}
+      Verification: {{ .Steps.select_fix_strategy.Data.VERIFICATION }}
+      Next Step: {{ .Steps.select_fix_strategy.Data.NEXT_STEP }}
+      
+      FIX: COMPLETE
+    next: end
+
+  fix_failed:
+    type: agent
+    agent: coordinator
+    template: |
+      Fix application failed.
+      
+      Reason: {{ .Steps.select_fix_strategy.Data.REASON | default "Unknown reason" }}
+      Error Context: {{ .Steps.select_fix_strategy.Data.ERROR_CONTEXT | default "No context" }}
+      
+      FIX: FAILED
+    next: end

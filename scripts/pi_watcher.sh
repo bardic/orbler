@@ -29,7 +29,7 @@ NOTIFY_ENABLED=$(tmux_get "@pi_notify" "1")
 NOTIFY_CMD=$(tmux_get "@pi_notify_cmd" "notify-send")
 
 # PID file to prevent multiple watchers
-PID_FILE="/tmp/tmux-agent-hud-watcher.pid"
+PID_FILE="/tmp/orbler-watcher.pid"
 
 # Check if already running
 if [ -f "$PID_FILE" ]; then
@@ -50,7 +50,7 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 # State file persists last known states across invocations
-STATE_FILE="/tmp/tmux-agent-hud-states"
+STATE_FILE="/tmp/orbler-states"
 touch "$STATE_FILE" 2>/dev/null || true
 
 # Get all tmux pane IDs
@@ -65,7 +65,7 @@ send_notification() {
   window_info=$(tmux display-message -p -t "$pane_id" '#{window_name} (#{session_name})' 2>/dev/null || echo "tmux")
 
   if command -v "$NOTIFY_CMD" >/dev/null 2>&1; then
-    "$NOTIFY_CMD" -a "tmux-agent-hud" "Pi Ready — $window_info" "The agent has finished and is waiting for input." 2>/dev/null || true
+    "$NOTIFY_CMD" -a "orbler" "Pi Ready — $window_info" "The agent has finished and is waiting for input." 2>/dev/null || true
   elif command -v osascript >/dev/null 2>&1; then
     # macOS fallback
     osascript -e "display notification \"The agent has finished and is waiting for input.\" with title \"Pi Ready — $window_info\"" 2>/dev/null || true

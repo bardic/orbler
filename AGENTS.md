@@ -1,11 +1,11 @@
 # Multi-Agent Support
 
-tmux-agent-hud now supports multiple coding agent harnesses through a modular architecture.
+orbler now supports multiple coding agent harnesses through a modular architecture.
 
 ## Architecture
 
 ```
-tmux-agent-hud/
+orbler/
 ├── agents/
 │   ├── template.sh    # Template for adding new agents
 │   └── pi.sh          # Pi Coding Agent module (reference implementation)

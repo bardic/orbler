@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# tmux-agent-hud — detect pi harness state and display in tmux status bar
+# orbler — detect pi harness state and display in tmux status bar
 #
 # Monitors pi coding agent sessions to detect when the LLM is thinking,
 # tools are running, or the agent is idle waiting for user input.
@@ -8,11 +8,11 @@
 # Provides a HUD popup to see all running agents and jump to them.
 #
 # Usage in ~/.tmux.conf:
-#   run-shell '~/path/to/tmux-agent-hud/tmux-agent-hud.tmux'
+#   run-shell '~/path/to/orbler/orbler.tmux'
 #   set -g status-right '#{@pi_state_symbol} #{@pi_state} | %H:%M'
 #
 # Or per-pane status (updates every status-interval seconds):
-#   set -g status-right '#(~/path/to/tmux-agent-hud/scripts/pi_status.sh #{pane_id}) | %H:%M'
+#   set -g status-right '#(~/path/to/orbler/scripts/pi_status.sh #{pane_id}) | %H:%M'
 #
 
 CURRENT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -116,3 +116,12 @@ fi
 # a pane transitions from busy (thinking/working) to idle.
 # It self-checks to avoid spawning duplicates.
 tmux run-shell -b "$CURRENT_DIR/scripts/pi_watcher.sh"
+
+# Theme colors (auto-detected, but can be overridden)
+# Set these in your .tmux.conf before loading the plugin:
+#   set -g @pi_hud_bg "#282a36"
+#   set -g @pi_hud_fg "#f8f8f2"
+#   set -g @pi_hud_menu_bg "#282a36"
+#   set -g @pi_hud_menu_fg "#f8f8f2"
+#   set -g @pi_hud_menu_selected_bg "#bd93f9"
+#   set -g @pi_hud_menu_selected_fg "#ffffff"

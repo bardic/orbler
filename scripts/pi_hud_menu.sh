@@ -1,77 +1,137 @@
 #!/usr/bin/env bash
 #
-# pi_hud_menu.sh — open a tmux display-menu with all agents as clickable items
+# pi_hud_menu.sh — open a native tmux menu for agent navigation
 #
 # Usage: pi_hud_menu.sh [mode]
-#   mode=full (default): all agents, sorted by urgency
-#   mode=attention: only agents needing attention (idle or error)
+#   mode=menu (default):       show all agents
+#   mode=attention:            show only agents needing attention
 #
 
 set -euo pipefail
 
 CURRENT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-MODE="${1:-full}"
+MODE="${1:-menu}"
 
-# Get symbol for state
-get_symbol() {
-  case "$1" in
-    thinking) echo "🔴" ;;
-    working)  echo "🟡" ;;
-    idle)     echo "🟢" ;;
-    error)    echo "⚠️" ;;
-    *)        echo "?" ;;
-  esac
+# Read tmux option with fallback
+tmux_get() {
+  local option=$1
+  local default_value=$2
+  local value
+  value=$(tmux show-option -gqv "$option" 2>/dev/null)
+  if [ -z "$value" ]; then
+    echo "$default_value"
+  else
+    echo "$value"
+  fi
 }
 
-# Main
-main() {
-  local lines
-  lines=$("$CURRENT_DIR/pi_hud.sh" raw 2>/dev/null)
+# Get theme colors for menu styling
+MENU_BG=$(tmux_get "@pi_hud_menu_bg" "$(tmux show-option -gqv status-style 2>/dev/null | grep -oP 'bg=#\K[0-9a-fA-F]{6}' || echo "")")
+MENU_FG=$(tmux_get "@pi_hud_menu_fg" "$(tmux show-option -gqv status-style 2>/dev/null | grep -oP 'fg=#\K[0-9a-fA-F]{6}' || echo "")")
+MENU_HIGHLIGHT=$(tmux_get "@pi_hud_menu_highlight" "$(tmux show-option -gqv status-style 2>/dev/null | grep -oP 'fg=#\K[0-9a-fA-F]{6}' || echo "")")
 
-  if [ -z "$lines" ]; then
-    tmux display-message "No pi agents found"
+# Build menu style string
+build_menu_style() {
+  local style=""
+  
+  # Background color
+  if [ -n "$MENU_BG" ]; then
+    style="bg=$MENU_BG"
+  fi
+  
+  # Foreground color  
+  if [ -n "$MENU_FG" ]; then
+    [ -n "$style" ] && style="$style,"
+    style="${style}fg=$MENU_FG"
+  fi
+  
+  # Default style
+  [ -z "$style" ] && style="default"
+  
+  echo "$style"
+}
+
+# Build menu highlight style
+build_menu_highlight() {
+  local style=""
+  
+  if [ -n "$MENU_HIGHLIGHT" ]; then
+    style="fg=$MENU_HIGHLIGHT"
+  elif [ -n "$MENU_FG" ]; then
+    style="fg=$MENU_FG"
+  fi
+  
+  if [ -n "$MENU_BG" ]; then
+    [ -n "$style" ] && style="$style,"
+    style="${style}bg=$MENU_BG"
+  fi
+  
+  [ -z "$style" ] && style="default"
+  
+  echo "$style"
+}
+
+# Generate menu items from HUD data
+generate_menu_items() {
+  local filter="${1:-}"
+  local lines
+  
+  if [ -n "$filter" ]; then
+    lines=$("$CURRENT_DIR/pi_hud.sh" menu 2>/dev/null | grep -E "$filter" || true)
+  else
+    lines=$("$CURRENT_DIR/pi_hud.sh" menu 2>/dev/null)
+  fi
+  
+  [ -z "$lines" ] && return 1
+  
+  echo "$lines"
+}
+
+# Open the menu
+open_menu() {
+  local filter="${1:-}"
+  local title="${2:-Pi Agent HUD}"
+  
+  local items
+  items=$(generate_menu_items "$filter")
+  
+  if [ -z "$items" ]; then
+    tmux display-message "No agents found"
     return 0
   fi
-
-  # Filter to attention-only if requested
-  if [ "$MODE" = "attention" ]; then
-    lines=$(echo "$lines" | grep -E '^\S*\|(idle|error)\|' || true)
-    if [ -z "$lines" ]; then
-      tmux display-message "No agents need attention"
-      return 0
-    fi
-  fi
-
-  # Build menu command
-  local cmd="tmux display-menu -T 'Pi Agents' -x W -y 0"
-  local i=1
-
-  while IFS='|' read -r pane_id state symbol session window window_name pane_id_short cwd active; do
-    [ -z "$pane_id" ] && continue
-
-    local target="${session}:${window}.${pane_id_short}"
-
-    # Compact cwd
-    local short_cwd
-    short_cwd=$(echo "$cwd" | sed "s|^$HOME|~|")
-    if [ "${#short_cwd}" -gt 20 ]; then
-      short_cwd="...${short_cwd: -17}"
-    fi
-
-    # Build label
-    local label="${symbol} ${state}  ${target}  ${short_cwd}"
-
-    # Escape single quotes for the shell command
-    label=$(echo "$label" | sed "s/'/'\"'\"'/g")
-
-    cmd="$cmd \"${label}\" \"$i\" \"switch-client -t ${target}\""
-    i=$((i + 1))
-  done <<< "$lines"
-
-  # Add a Close button
-  cmd="$cmd \"Close\" \"q\" \"\""
-
-  eval "$cmd"
+  
+  local menu_style
+  menu_style=$(build_menu_style)
+  
+  local highlight_style
+  highlight_style=$(build_menu_highlight)
+  
+  # Build tmux display-menu command
+  local menu_cmd="tmux display-menu -T \"$title\""
+  
+  # Add styling if available
+  [ "$menu_style" != "default" ] && menu_cmd="$menu_cmd -S \"$menu_style\""
+  [ "$highlight_style" != "default" ] && menu_cmd="$menu_cmd -s \"$highlight_style\""
+  
+  # Add menu items
+  while IFS=$'\t' read -r label action; do
+    [ -z "$label" ] && continue
+    # Escape special characters in label
+    label=$(echo "$label" | sed "s/'/''/g")
+    menu_cmd="$menu_cmd \"\" '' { $action } \"$label\""
+  done <<< "$items"
+  
+  # Add cancel option
+  menu_cmd="$menu_cmd '' '' { } \"Cancel\""
+  
+  eval "$menu_cmd"
 }
 
-main
+case "$MODE" in
+  attention)
+    open_menu "(idle|error)" "Attention Needed"
+    ;;
+  *)
+    open_menu
+    ;;
+esac

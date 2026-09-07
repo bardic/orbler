@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# TPM install hook for tmux-agent-hud
+# TPM install hook for orbler
 # Runs automatically after plugin installation
 #
 
@@ -9,14 +9,14 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PLUGIN_DIR="$(dirname "$SCRIPT_DIR")"
 
-echo "Installing tmux-agent-hud..."
+echo "Installing orbler..."
 
 # Ensure all scripts are executable
 find "$PLUGIN_DIR/scripts" -name "*.sh" -type f -exec chmod +x {} \; 2>/dev/null || true
 find "$PLUGIN_DIR/agents" -name "*.sh" -type f -exec chmod +x {} \; 2>/dev/null || true
 
 # Create state directory if needed
-mkdir -p /tmp/tmux-agent-hud 2>/dev/null || true
+mkdir -p /tmp/orbler 2>/dev/null || true
 
 # Check for dependencies
 missing_deps=()
@@ -34,10 +34,10 @@ if [ ${#missing_deps[@]} -gt 0 ]; then
   echo "   Install with: sudo apt install ${missing_deps[*]}"
 fi
 
-echo "✅ tmux-agent-hud installed successfully!"
+echo "✅ orbler installed successfully!"
 echo ""
 echo "Next steps:"
-echo "1. Add to ~/.tmux.conf: set -g @plugin 'tj/tmux-agent-hud'"
+echo "1. Add to ~/.tmux.conf: set -g @plugin 'tj/orbler'"
 echo "2. Reload: tmux source-file ~/.tmux.conf"
 echo "3. Install: prefix + I"
 echo ""

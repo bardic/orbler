@@ -1,0 +1,147 @@
+name: build-kg-first
+schema_version: "2.0"
+description: Build workflow with KG query BEFORE planning (Phase 4)
+
+entry: query_kg_first
+
+prompts:
+  query_kg_first:
+    type: agent
+    agent: kg-specialist
+    subworkflow: _kg-query
+    tools: [read, search]
+    variables:
+      query_type: similar_specs
+      goal: "{{ .Variables.goal }}"
+      spec: "{{ .Variables.spec }}"
+    template: |
+      Query Knowledge Graph for related specs BEFORE planning.
+      
+      Goal: {{ .Variables.goal }}
+      
+      Find:
+      - Similar specifications
+      - Related implementation patterns
+      - Prior relevant work
+      
+      KG_QUERY: COMPLETE
+    on_output:
+      "KG_QUERY: COMPLETE": analyze_patterns_step
+      "KG_QUERY: NO_RESULTS": proceed_without_kg
+      "KG_QUERY: ERROR": proceed_without_kg
+
+  analyze_patterns_step:
+    type: agent
+    agent: pattern-analyst
+    subworkflow: analyze_patterns
+    tools: [read]
+    variables:
+      spec_path: "{{ .Variables.spec }}"
+      related_specs: "{{ .Steps.query_kg_first.Data.related_specs }}"
+    template: |
+      Analyze patterns from related specs.
+      
+      Related Specs: {{ .Steps.query_kg_first.Data.related_specs | default "none" }}
+      
+      Extract patterns, lessons, dependencies, recommendations.
+      
+      PATTERN_ANALYSIS: COMPLETE
+    on_output:
+      "PATTERN ANALYSIS: COMPLETE": build_plan_with_kg
+      "SYNTHESIS: COMPLETE": build_plan_with_kg
+
+  proceed_without_kg:
+    type: agent
+    agent: coordinator
+    tools: [read]
+    template: |
+      No related specs found or KG query failed.
+      Proceeding with standard planning (no KG insights).
+      
+      This is novel work or KG unavailable.
+      
+      KG_UNAVAILABLE: ACKNOWLEDGED
+    next: build_plan_standard
+
+  build_plan_with_kg:
+    type: agent
+    agent: htn-analyst
+    subworkflow: _build-plan
+    tools: [read, write]
+    variables:
+      spec: "{{ .Variables.spec }}"
+      item_id: "{{ .Env.item_id }}"
+      kg_analysis: "{{ .Steps.analyze_patterns_step.Data.analysis_path }}"
+    template: |
+      Create implementation plan INFORMED by KG analysis.
+      
+      KG Analysis: {{ .Steps.analyze_patterns_step.Data.analysis_path }}
+      
+      Use patterns and recommendations from KG analysis to:
+      - Select appropriate architectural patterns
+      - Avoid known pitfalls
+      - Account for dependencies
+      - Incorporate lessons learned
+      
+      PLAN: CREATED_WITH_KG
+    on_output:
+      "PLAN: CREATED": validate_plan
+      "PLAN: SAVED": validate_plan
+      "PLAN: EXISTS": load_and_validate
+
+  build_plan_standard:
+    type: agent
+    agent: htn-analyst
+    subworkflow: _build-plan
+    tools: [read, write]
+    variables:
+      spec: "{{ .Variables.spec }}"
+      item_id: "{{ .Env.item_id }}"
+    template: |
+      Create implementation plan (standard, no KG insights).
+      
+      PLAN: CREATED
+    on_output:
+      "PLAN: CREATED": validate_plan
+      "PLAN: SAVED": validate_plan
+
+  load_and_validate:
+    type: action
+    action: holster-plan-load
+    template: "{{ .Env.item_id }}"
+    next: validate_plan
+
+  validate_plan:
+    type: action
+    action: holster-plan-validate
+    template: "{{ .Steps.build_plan_with_kg.Data.plan_path | default .Steps.build_plan_standard.Data.plan_path }}"
+    on_output:
+      "VALID": link_and_complete
+      "INVALID": fix_plan
+      "ERROR:*": fix_plan
+
+  fix_plan:
+    type: agent
+    agent: htn-analyst
+    tools: [read, write]
+    template: Fix plan validation issues.
+    next: validate_plan
+
+  link_and_complete:
+    type: action
+    action: holster-board-add-link
+    template: "{{ .Env.item_id }} {{ .Steps.validate_plan.Data.plan_path }}"
+    next: complete
+
+  complete:
+    type: agent
+    agent: coordinator
+    tools: [read]
+    template: |
+      Build workflow complete.
+      
+      Plan created: {{ .Steps.validate_plan.Data.plan_path }}
+      KG-Informed: {{ if .Steps.analyze_patterns_step.Data.analysis_path }}Yes{{ else }}No{{ end }}
+      
+      BUILD: COMPLETE
+    next: end

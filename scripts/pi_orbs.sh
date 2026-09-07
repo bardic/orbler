@@ -40,7 +40,7 @@ get_symbol() {
 
 # Fast cached path: read from watcher state file
 cached_orbs() {
-  local STATE_FILE="/tmp/tmux-agent-hud-states"
+  local STATE_FILE="/tmp/orbler-states"
   
   if [ ! -f "$STATE_FILE" ] || [ ! -s "$STATE_FILE" ]; then
     return 1

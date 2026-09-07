@@ -1,13 +1,6 @@
 #!/usr/bin/env bash
 #
-# pi_hud_popup.sh — open a tmux popup HUD showing all pi agents
-#
-# Usage: pi_hud_popup.sh [mode]
-#   mode=popup (default): open a tmux display-popup with fzf
-#   mode=menu:            open a tmux display-menu
-#   mode=window:          open a new tmux window with a persistent HUD
-#   mode=split:           open a tmux split with a persistent HUD
-#   mode=attention:       show only agents needing attention (idle after busy)
+# pi_hud_popup.sh — open a tmux popup HUD showing all coding agents
 #
 
 set -euo pipefail
@@ -27,6 +20,10 @@ tmux_get() {
     echo "$value"
   fi
 }
+
+# Get theme colors (use "default" if not set)
+THEME_BG=$(tmux_get "@pi_hud_bg" "default")
+THEME_FG=$(tmux_get "@pi_hud_fg" "default")
 
 # Check if fzf is available
 has_fzf() {
@@ -54,7 +51,7 @@ open_popup_fzf() {
   [ "$popup_height" -lt 3 ] && popup_height=3
 
   local tmpdir
-  tmpdir=$(mktemp -d -t tmux-agent-hud-XXXXXX)
+  tmpdir=$(mktemp -d -t orbler-XXXXXX)
   local tmp_data="$tmpdir/agents"
   local tmp_script="$tmpdir/run"
 
@@ -72,32 +69,15 @@ ENDSCRIPT
   sed -i "s|TMP_DIR|${tmpdir}|g" "$tmp_script"
   chmod +x "$tmp_script"
 
-  tmux display-popup -E -w 80% -h "${popup_height}" -T "Pi Agent HUD" "$tmp_script"
-}
-
-# Menu mode: use tmux display-menu directly
-open_menu() {
-  "$CURRENT_DIR/pi_hud_menu.sh" "$MODE"
-}
-
-# Window mode: open a new tmux window with a persistent HUD
-open_window() {
-  local window_name="pi-hud"
-  if tmux list-windows -F '#{window_name}' 2>/dev/null | grep -q "^${window_name}$"; then
-    tmux select-window -t "$window_name"
-    return 0
+  # Build popup command properly
+  if [ "$THEME_BG" != "default" ] && [ "$THEME_FG" != "default" ]; then
+    tmux display-popup -E -w 80% -h "${popup_height}" -T "Pi Agent HUD" -b "$THEME_BG" -f "$THEME_FG" "$tmp_script"
+  else
+    tmux display-popup -E -w 80% -h "${popup_height}" -T "Pi Agent HUD" "$tmp_script"
   fi
-  tmux new-window -n "$window_name" \
-    "watch -n 2 -t 'bash -c \"cd $CURRENT_DIR/.. && ./scripts/pi_hud.sh default\"'"
 }
 
-# Split mode: open a split pane with a persistent HUD
-open_split() {
-  tmux split-window -v -l 10 \
-    "watch -n 2 -t 'bash -c \"cd $CURRENT_DIR/.. && ./scripts/pi_hud.sh default\"'"
-}
-
-# Attention mode: show only panes that need attention (idle or error)
+# Attention mode
 open_attention() {
   local header="Agents Needing Attention — Enter to jump"
   local lines
@@ -108,17 +88,13 @@ open_attention() {
     return 0
   fi
 
-  local count
-  count=$(echo "$lines" | grep -c '^' || true)
-  [ "$count" -lt 1 ] && count=1
-
   local popup_height
   popup_height=$(tmux_get "@pi_hud_height" "8")
   [ "$popup_height" -gt 15 ] && popup_height=15
   [ "$popup_height" -lt 3 ] && popup_height=3
 
   local tmpdir
-  tmpdir=$(mktemp -d -t tmux-agent-hud-XXXXXX)
+  tmpdir=$(mktemp -d -t orbler-XXXXXX)
   local tmp_data="$tmpdir/agents"
   local tmp_script="$tmpdir/run"
 
@@ -136,19 +112,15 @@ ENDSCRIPT
   sed -i "s|TMP_DIR|${tmpdir}|g" "$tmp_script"
   chmod +x "$tmp_script"
 
-  tmux display-popup -E -w 80% -h "${popup_height}" -T "Attention Needed" "$tmp_script"
+  # Build popup command properly
+  if [ "$THEME_BG" != "default" ] && [ "$THEME_FG" != "default" ]; then
+    tmux display-popup -E -w 80% -h "${popup_height}" -T "Attention Needed" -b "$THEME_BG" -f "$THEME_FG" "$tmp_script"
+  else
+    tmux display-popup -E -w 80% -h "${popup_height}" -T "Attention Needed" "$tmp_script"
+  fi
 }
 
 case "$MODE" in
-  menu)
-    open_menu
-    ;;
-  window)
-    open_window
-    ;;
-  split)
-    open_split
-    ;;
   attention)
     open_attention
     ;;
@@ -156,7 +128,7 @@ case "$MODE" in
     if has_fzf; then
       open_popup_fzf
     else
-      open_menu
+      "$CURRENT_DIR/pi_hud_menu.sh" menu
     fi
     ;;
 esac

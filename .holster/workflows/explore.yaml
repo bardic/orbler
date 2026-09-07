@@ -1,0 +1,92 @@
+name: explore
+schema_version: "2.0"
+description: |
+  Explore a topic (research → document → decide)
+
+entry: research
+
+prompts:
+  research:
+    type: agent
+    agent: coordinator
+    subworkflow: _explore-research
+    tools: [read]
+    template: "{{ .Env.topic }}"
+    next: extract_related_code
+
+  extract_related_code:
+    type: agent
+    agent: coordinator
+    subworkflow: _kg-extract
+    tools: [read]
+    template: "."
+    on_output:
+      "KG_EXTRACT: COMPLETE":
+        target: query_related
+      "KG_EXTRACT: NO_SYMBOLS":
+        target: document
+      ERROR:*:
+        target: document
+
+  query_related:
+    type: agent
+    agent: coordinator
+    subworkflow: _kg-query
+    tools: [read]
+    template: |
+      query_type: search
+      entity_id: {{ .Env.topic }}
+      limit: 10
+    on_output:
+      "KG_QUERY: COMPLETE":
+        target: document
+      ERROR:*:
+        target: document
+
+  document:
+    type: agent
+    agent: coordinator
+    subworkflow: _explore-document
+    tools: [read]
+    next: decide
+
+  decide:
+    type: agent
+    agent: coordinator
+    subworkflow: _explore-decide
+    tools: [read]
+    on_output:
+      "BUILD":
+        target: recommend_build
+      "TICKET":
+        target: recommend_ticket
+      "ARCHIVE":
+        target: recommend_archive
+
+  recommend_build:
+    type: agent
+    agent: scribe
+    tools: [read, write]
+    template: |
+      Research complete. Recommendation: Build this feature.
+      
+      Next step: holster build --spec "{{ .Steps.decide.Data.suggested_spec | default .Steps.decide.Data.output }}"
+
+  recommend_ticket:
+    type: agent
+    agent: scribe
+    tools: [read, write]
+    template: |
+      Research complete. Recommendation: Create a ticket for further analysis.
+      
+      Creating board item...
+
+  recommend_archive:
+    type: agent
+    agent: scribe
+    tools: [read, write]
+    template: |
+      Research complete. Archiving for reference.
+      
+      Research saved to: {{ .Steps.decide.Data.research_path | default .Steps.decide.Data.output }}
+    next: end

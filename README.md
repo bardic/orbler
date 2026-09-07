@@ -1,4 +1,4 @@
-# tmux-agent-hud
+# orbler
 
 A tmux plugin that detects the [pi](https://pi.dev) coding agent's harness state and shows it in your status bar. Know at a glance whether pi is **thinking** (waiting for the LLM), **working** (executing tools), or **idle** (waiting for your input).
 
@@ -51,7 +51,7 @@ Inspired by [herdr.dev](https://herdr.dev), but built as a tmux plugin so you do
 
 1. Add plugin to your `~/.tmux.conf`:
    ```tmux
-   set -g @plugin 'tj/tmux-agent-hud'
+   set -g @plugin 'tj/orbler'
    ```
 
 2. Reload tmux config: `tmux source-file ~/.tmux.conf`
@@ -65,7 +65,7 @@ Inspired by [herdr.dev](https://herdr.dev), but built as a tmux plugin so you do
 Clone this repo and add to your `~/.tmux.conf`:
 
 ```tmux
-run-shell '~/path/to/tmux-agent-hud/tmux-agent-hud.tmux'
+run-shell '~/path/to/orbler/orbler.tmux'
 ```
 
 Then reload: `tmux source-file ~/.tmux.conf`
@@ -98,7 +98,7 @@ set -g status-right '#{@pi_orbs} | %H:%M'
 
 **Option 2: Accurate via shell** (updates every `status-interval`, default 15s):
 ```tmux
-set -g status-right '#(~/path/to/tmux-agent-hud/scripts/pi_orbs.sh 5) | %H:%M'
+set -g status-right '#(~/path/to/orbler/scripts/pi_orbs.sh 5) | %H:%M'
 ```
 
 Both produce output like: `🔴🟢🟡🟢🟢+ | 14:32`
@@ -113,7 +113,7 @@ set -g @pi_orbs_max 6
 If you want the status to reflect **each individual pane** (not just the active one), use the command directly in your status format:
 
 ```tmux
-set -g status-right '#(~/path/to/tmux-agent-hud/scripts/pi_status.sh #{pane_id}) | %H:%M'
+set -g status-right '#(~/path/to/orbler/scripts/pi_status.sh #{pane_id}) | %H:%M'
 ```
 
 This evaluates once per `status-interval` (default 15s). Set it lower if you want faster updates:
@@ -268,3 +268,125 @@ The parser uses `jq` if available for accurate tree traversal; otherwise it fall
 ## License
 
 MIT
+
+## Theme Support
+
+The plugin automatically detects your tmux theme colors and applies them to popups and menus.
+
+### Auto-Detected Themes
+
+- **Dracula** - Purple accent on dark background
+- **Catppuccin** - Lavender accent on dark background  
+- **Nord** - Purple accent on blue-gray background
+- **Gruvbox** - Red accent on dark brown background
+- **Tokyo Night** - Purple accent on dark blue background
+
+### Manual Override
+
+Add these to your `~/.tmux.conf` **before** loading the plugin:
+
+```tmux
+# Popup colors
+set -g @pi_hud_bg "#282a36"        # Background
+set -g @pi_hud_fg "#f8f8f2"        # Foreground
+
+# Menu colors
+set -g @pi_hud_menu_bg "#282a36"           # Menu background
+set -g @pi_hud_menu_fg "#f8f8f2"           # Menu foreground
+set -g @pi_hud_menu_highlight "#bd93f9"    # Selected row highlight
+
+# Or use theme variables (works with popular themes)
+# set -g @thm_bg "#282a36"
+# set -g @thm_fg "#f8f8f2"
+```
+
+### Example: Dracula Theme
+
+```tmux
+set -g @theme "dracula"
+set -g @pi_hud_bg "#282a36"
+set -g @pi_hud_fg "#f8f8f2"
+set -g @pi_hud_menu_highlight "#bd93f9"
+set -g @plugin 'tj/orbler'
+```
+
+### Example: Catppuccin Mocha
+
+```tmux
+set -g @theme "catppuccin-mocha"
+set -g @pi_hud_bg "#1e1e2e"
+set -g @pi_hud_fg "#cdd6f4"
+set -g @pi_hud_menu_highlight "#cba6f7"
+set -g @plugin 'tj/orbler'
+```
+
+### Disable Theme Colors
+
+Use tmux defaults:
+
+```tmux
+set -g @pi_hud_bg "default"
+set -g @pi_hud_fg "default"
+```
+
+
+## Theme Customization
+
+The plugin automatically detects your tmux theme colors and applies them to popups and menus.
+
+### Auto-Detection
+
+The plugin reads colors from:
+- Popular themes: Dracula, Catppuccin, Nord, Gruvbox, TokyoNight
+- tmux built-in options: `status-style`, `status-bg`, `status-fg`
+- Theme variables: `@thm_*`, `@dracula_*`, `@catppuccin_*`, etc.
+
+### Manual Override
+
+Add these to your `~/.tmux.conf` **before** loading the plugin:
+
+```tmux
+# Popup colors
+set -g @pi_hud_bg "#282a36"      # Background
+set -g @pi_hud_fg "#f8f8f2"      # Foreground
+
+# Menu colors
+set -g @pi_hud_menu_bg "#282a36"        # Menu background
+set -g @pi_hud_menu_fg "#f8f8f2"        # Menu foreground
+set -g @pi_hud_menu_highlight "#bd93f9" # Selected row highlight
+
+# Example: Dracula theme
+set -g @pi_hud_bg "#282a36"
+set -g @pi_hud_fg "#f8f8f2"
+set -g @pi_hud_menu_bg "#282a36"
+set -g @pi_hud_menu_fg "#f8f8f2"
+set -g @pi_hud_menu_highlight "#bd93f9"
+
+# Example: Catppuccin Mocha
+set -g @pi_hud_bg "#1e1e2e"
+set -g @pi_hud_fg "#cdd6f4"
+set -g @pi_hud_menu_bg "#1e1e2e"
+set -g @pi_hud_menu_fg "#cdd6f4"
+set -g @pi_hud_menu_highlight "#cba6f7"
+
+# Example: Nord
+set -g @pi_hud_bg "#2e3440"
+set -g @pi_hud_fg "#eceff4"
+set -g @pi_hud_menu_bg "#2e3440"
+set -g @pi_hud_menu_fg "#eceff4"
+set -g @pi_hud_menu_highlight "#b48ead"
+```
+
+### Test Current Theme Detection
+
+```bash
+~/path/to/orbler/scripts/theme.sh
+```
+
+Outputs detected colors:
+```
+bg=#1e1e2e
+fg=#cdd6f4
+highlight=#cba6f7
+border=#6c7086
+```

@@ -1,0 +1,53 @@
+# holster.yaml — project-level Holster configuration
+# Schema version: 1.0
+version: "1.0"
+
+# ── LLM / Harness ──
+llm:
+  # model: "claude-sonnet-4-20250514"   # HOLSTER_MODEL
+  # api_base: "https://api.anthropic.com" # HOLSTER_API_BASE
+  # api_key must be set via HOLSTER_API_KEY environment variable (not here!)
+
+# ── Repository Map ──
+repomap:
+  # auto: true          # HOLSTER_AUTO_REPOMAP
+  # budget: 2048        # HOLSTER_REPOMAP_BUDGET
+  # format: "tree"      # HOLSTER_REPOMAP_FORMAT
+
+# ── Workflow / Engine ──
+workflow:
+  # skip_preflight: false      # HOLSTER_SKIP_PREFLIGHT
+  # skip_lint: false           # HOLSTER_SKIP_LINT
+  # skip_investigate: false    # HOLSTER_SKIP_INVESTIGATE
+  # confirm_dangerous_nodes: true # HOLSTER_CONFIRM_DANGEROUS_NODES
+  # spec_validate_lenient: false  # HOLSTER_SPEC_VALIDATE_LENIENT
+
+# ── Directories ──
+paths:
+  # state_dir: ".holster"       # HOLSTER_DIR / HOLSTER_STATE_DIR
+  # telemetry_dir: ".holster/telemetry" # HOLSTER_TELEMETRY_DIR
+  # cache_dir: "~/.cache/holster"       # HOLSTER_CACHE_DIR
+  # cache_ttl: 3600                     # HOLSTER_CACHE_TTL
+  # library_path: ""                    # HOLSTER_LIBRARY_PATH
+  # expertise_dir: "holster-expertise"  # HOLSTER_EXPERTISE_DIR
+  # research_dir: "holster-research"    # HOLSTER_RESEARCH_DIR
+
+# ── Orchestrator ──
+orchestrator:
+  # db: ".holster/orchestrator.db" # HOLSTER_ORCHESTRATOR_DB
+  # no_orchestrator: false          # HOLSTER_NO_ORCHESTRATOR
+
+# ── Session / Context ──
+session:
+  # max_context_chars: 500000    # HOLSTER_MAX_CONTEXT_CHARS
+  # conversation_limit: 50       # HOLSTER_CONVERSATION_LIMIT
+
+# ── User Experience ──
+ui:
+  # verbose: false         # HOLSTER_VERBOSE
+  # quiet: false           # HOLSTER_QUIET
+  # user_level: "intermediate" # HOLSTER_USER_LEVEL
+
+# ── Telemetry ──
+telemetry:
+  # enabled: true

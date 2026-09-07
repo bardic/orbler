@@ -1,0 +1,146 @@
+name: analyze_patterns
+schema_version: "2.0"
+description: Analyze KG patterns to inform plan generation
+
+entry: load_related_specs
+
+prompts:
+  load_related_specs:
+    type: agent
+    agent: pattern-analyst
+    tools: [read, search]
+    variables:
+      spec_path: "{{ .Variables.spec_path }}"
+      related_specs: "{{ .Variables.related_specs }}"
+    template: |
+      Load and analyze related specifications.
+      
+      Target Spec: {{ .Variables.spec_path }}
+      Related Specs: {{ .Variables.related_specs }}
+      
+      Load each related spec and extract key information.
+      
+      SPECS_LOADED: TRUE
+    on_output:
+      "SPECS_LOADED: TRUE": extract_patterns
+
+  extract_patterns:
+    type: agent
+    agent: pattern-analyst
+    tools: [read]
+    template: |
+      Extract architectural and implementation patterns from loaded specs.
+      
+      Identify:
+      - Architectural patterns (Layered, Hexagonal, etc.)
+      - Design patterns (Repository, Strategy, etc.)
+      - Implementation patterns (testing, error handling)
+      - Integration patterns (APIs, databases)
+      
+      PATTERNS_EXTRACTED: TRUE
+    on_output:
+      "PATTERNS_EXTRACTED: TRUE": extract_lessons
+
+  extract_lessons:
+    type: agent
+    agent: pattern-analyst
+    tools: [read]
+    template: |
+      Extract lessons learned from related implementations.
+      
+      Identify:
+      - What worked well (repeat)
+      - What didn't work (avoid)
+      - Unexpected challenges
+      - Optimization opportunities
+      
+      LESSONS_EXTRACTED: TRUE
+    on_output:
+      "LESSONS_EXTRACTED: TRUE": analyze_dependencies
+
+  analyze_dependencies:
+    type: agent
+    agent: pattern-analyst
+    tools: [read]
+    template: |
+      Analyze dependencies and integration points.
+      
+      Identify:
+      - Internal dependencies (other H-XXX items)
+      - External dependencies (services, libraries)
+      - Integration points (APIs, databases)
+      - Breaking changes potential
+      
+      DEPENDENCIES_ANALYZED: TRUE
+    on_output:
+      "DEPENDENCIES_ANALYZED: TRUE": generate_recommendations
+
+  generate_recommendations:
+    type: agent
+    agent: pattern-analyst
+    tools: [read]
+    template: |
+      Generate specific recommendations based on analysis.
+      
+      Provide:
+      - Recommended approaches (with rationale)
+      - Patterns to avoid (with reasons)
+      - Optional improvements to consider
+      - Specific validation points
+      
+      RECOMMENDATIONS: COMPLETE
+    on_output:
+      "RECOMMENDATIONS: COMPLETE": synthesize_analysis
+
+  synthesize_analysis:
+    type: agent
+    agent: pattern-analyst
+    tools: [read, write]
+    template: |
+      Synthesize complete pattern analysis.
+      
+      Output Format:
+      ```
+      PATTERN ANALYSIS: COMPLETE
+      
+      Spec Analyzed: <path>
+      Related Specs: <count>
+      Analysis Depth: <level>
+      
+      ## Patterns
+      <patterns>
+      
+      ## Lessons
+      <lessons>
+      
+      ## Dependencies
+      <dependencies>
+      
+      ## Recommendations
+      <recommendations>
+      
+      ## Plan Impact
+      <specific changes>
+      
+      PATTERN ANALYSIS: COMPLETE
+      ```
+      
+      Save analysis to: .holster/analysis/pattern-analysis-<item-id>.md
+      
+      SYNTHESIS: COMPLETE
+    on_output:
+      "SYNTHESIS: COMPLETE": complete
+
+  complete:
+    type: agent
+    agent: coordinator
+    tools: [read]
+    template: |
+      Pattern analysis complete.
+      
+      Analysis saved to: .holster/analysis/pattern-analysis-<item-id>.md
+      
+      Ready for plan generation with KG insights.
+      
+      ANALYSIS: COMPLETE
+    next: end

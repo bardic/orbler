@@ -1,0 +1,87 @@
+name: status
+schema_version: "2.0"
+description: |
+  Check project status
+
+entry: select_view
+
+prompts:
+  select_view:
+    type: agent
+    agent: coordinator
+    tools: [ask]
+    template: |
+      Status view:
+      {% if .Env.view %}
+      Using explicit view: {{ .Env.view }}
+      {% else %}
+      1. Quick summary (default)
+      2. Detailed report
+      3. Board view
+      4. Analytics
+      5. Expertise
+      {% endif %}
+    on_output:
+      "report": show_report
+      "board": show_board
+      "analytics": show_analytics
+      "expertise": show_expertise
+      default: show_quick
+
+  show_quick:
+    type: agent
+    agent: coordinator
+    subworkflow: _gather-status
+    tools: [read]
+    next: query_kg_stats
+
+  query_kg_stats:
+    type: agent
+    agent: kg-specialist
+    subworkflow: _kg-query
+    tools: [kg_query]
+    variables:
+      query_type: stats
+    on_output:
+      "KG_QUERY: COMPLETE": show_kg_stats
+      "ERROR:*:*": show_kg_stats
+
+  show_kg_stats:
+    type: agent
+    agent: scribe
+    tools: [read]
+    template: |
+      Knowledge Graph Status:
+      
+      Entities indexed: {{ .Steps.query_kg_stats.Data.entity_count | default "unknown" }}
+      Relationships: {{ .Steps.query_kg_stats.Data.relationship_count | default "unknown" }}
+      
+      Quick queries:
+      • holster kg-query callers <function>
+      • holster kg-search <term>
+      • holster kg-extract
+    next: end
+
+  show_report:
+    type: action
+    action: holster-status-report
+    template: "detailed"
+    next: end
+
+  show_board:
+    type: action
+    action: holster-board
+    template: |
+      show
+      board
+    next: end
+
+  show_analytics:
+    type: action
+    action: holster-analytics-compute
+    next: end
+
+  show_expertise:
+    type: action
+    action: holster-detect-expertise
+    next: end

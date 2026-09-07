@@ -1,0 +1,210 @@
+name: build
+schema_version: "2.0"
+description: |
+  Build something (spec → plan → implement → verify → complete)
+
+entry: select_type
+
+prompts:
+  select_type:
+    type: agent
+    agent: coordinator
+    tools: [ask]
+    template: |
+      Build type selection:
+      
+      {% if .Env.type %}
+      Using explicit type: {{ .Env.type }}
+      {% else %}
+      What are you building?
+      1. New feature (default)
+      2. Bug fix
+      3. Refactor
+      4. Simplify
+      {% endif %}
+    on_output:
+      "fix":
+        target: run_with_fix
+      "refactor":
+        target: run_with_refactor
+      "simplify":
+        target: run_with_simplify
+      default:
+        target: run_as_feature
+
+  run_as_feature:
+    type: agent
+    agent: coordinator
+    subworkflow: _build-spec
+    tools: [read]
+    template: "{{ .Env.spec }}"
+    next: _build-plan
+
+  run_with_fix:
+    type: agent
+    agent: coordinator
+    subworkflow: _build-spec
+    tools: [read]
+    template: |
+      {{ .Env.spec }}
+      fix
+    next: _build-plan
+
+  run_with_refactor:
+    type: agent
+    agent: coordinator
+    subworkflow: _build-spec
+    tools: [read]
+    template: |
+      {{ .Env.spec }}
+      refactor
+    next: _build-plan
+
+  run_with_simplify:
+    type: agent
+    agent: coordinator
+    subworkflow: _build-spec
+    tools: [read]
+    template: |
+      {{ .Env.spec }}
+      simplify
+    next: _build-plan
+
+  _build-plan:
+    type: agent
+    agent: coordinator
+    subworkflow: _build-plan
+    tools: [read]
+    next: extract_knowledge
+
+  extract_knowledge:
+    type: agent
+    agent: coordinator
+    subworkflow: _kg-extract
+    tools: [read]
+    template: "."
+    on_output:
+      "KG_EXTRACT: COMPLETE":
+        target: query_kg_context
+      "KG_EXTRACT: NO_SYMBOLS":
+        target: _build-implement
+      ERROR:*:
+        target: _build-implement
+
+  query_kg_context:
+    type: agent
+    agent: kg-specialist
+    subworkflow: _kg-query
+    tools: [kg_query]
+    variables:
+      query_type: related_to
+      entity_id: "{{ .Env.spec }}"
+    on_output:
+      "KG_QUERY: COMPLETE":
+        target: check_complexity
+      "KG_QUERY: NO_RESULTS":
+        target: _build-implement
+      "ERROR:*:*":
+        target: _build-implement
+
+  check_complexity:
+    type: action
+    action: holster-check-plan-complexity
+    template: "{{ .Steps._build-plan.Data.plan_path }}"
+    on_output:
+      "COMPLEXITY:HIGH":
+        target: decompose_with_htn
+      "COMPLEXITY:MEDIUM":
+        target: _build-implement
+      "SIMPLE:*":
+        target: _build-implement
+
+  decompose_with_htn:
+    type: agent
+    agent: htn-planner
+    subworkflow: _htn-decompose
+    tools: [htn_decompose]
+    variables:
+      goal: "{{ .Steps._build-plan.Data.plan_description }}"
+      strategy: beam
+    on_output:
+      "DECOMPOSITION: COMPLETE":
+        target: _build-implement
+      "ERROR:*:*":
+        target: _build-implement
+
+  _build-implement:
+    type: agent
+    agent: coordinator
+    subworkflow: _build-implement
+    tools: [read]
+    next: _build-verify
+
+  _build-verify:
+    type: agent
+    agent: coordinator
+    subworkflow: _build-verify
+    tools: [read]
+    on_output:
+      "PASS":
+        target: _build-complete
+      "FAIL":
+        target: handle_verify_failure
+
+  _build-complete:
+    type: agent
+    agent: coordinator
+    subworkflow: _build-complete
+    tools: [read]
+    next: complete
+
+  handle_verify_failure:
+    type: agent
+    agent: coordinator
+    tools: [ask]
+    template: |
+      Verification failed. What would you like to do?
+      1. Fix the issues (retry)
+      2. Replan with HTN
+      3. Create a follow-up task
+    on_output:
+      "1.*":
+        target: _build-verify
+      "Fix.*":
+        target: _build-verify
+      "2.*":
+        target: replan_with_htn
+      "Replan.*":
+        target: replan_with_htn
+      "3.*":
+        target: complete
+      "Create.*":
+        target: complete
+
+  replan_with_htn:
+    type: agent
+    agent: htn-planner
+    subworkflow: _htn-replan
+    tools: [htn_decompose, htn_score]
+    variables:
+      failed_task: "{{ .Steps._build-verify.Data.failed_task }}"
+      reason: "{{ .Steps._build-verify.Data.failure_reason }}"
+    on_output:
+      "REPLAN: COMPLETE":
+        target: _build-implement
+      "ERROR:*:*":
+        target: complete
+
+  complete:
+    type: agent
+    agent: coordinator
+    tools: [read]
+    template: |
+      Build complete!
+      
+      Summary:
+      - Spec: {{ .Env.spec }}
+      - Type: {{ .Env.type | default "feature" }}
+      
+      All workflow steps completed successfully.
+    next: end
