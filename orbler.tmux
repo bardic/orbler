@@ -100,8 +100,8 @@ tmux bind-key "$PI_HUD_KEY" run-shell "$CURRENT_DIR/scripts/pi_hud_popup.sh $PI_
 # prefix + A: open attention-only HUD (agents needing input)
 tmux bind-key "$PI_HUD_ATTENTION_KEY" run-shell "$CURRENT_DIR/scripts/pi_hud_popup.sh attention"
 
-# prefix + M: popup showing all agent statuses
-tmux bind-key "M" run-shell -b "$CURRENT_DIR/scripts/pi_status_monitor.sh"
+# prefix + M: create a monitoring window with live pane captures
+tmux bind-key "M" run-shell -b "$CURRENT_DIR/scripts/pi_monitor_window.sh"
 
 # --- Mouse bindings ---
 # Click on the status-right orb area to open a native tmux menu with all agents.
