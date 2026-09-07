@@ -233,3 +233,14 @@
 [2026-09-07T20:52:47.356Z] EXEC: workflow=holster-converse, confidence=1.00, matcher=keyword, latency=1ms
 [2026-09-07T20:52:47.356Z] EXEC: calling pi.exec with 5 args
 [2026-09-07T20:52:47.356Z] TRANSFORM: instructing LLM to run: holster workflow run workflow run holster-converse --var question=remove mouse input functionality
+[2026-09-07T23:30:33.125Z] INPUT: source=interactive text="remove the code for the mouse input and the cide for the prefix+m stuff...."
+[2026-09-07T23:30:33.131Z] HYBRID: Sync match: undefined (latency: 1ms)
+[2026-09-07T23:30:33.131Z] CLASSIFY: workflow=holster-converse
+[2026-09-07T23:30:33.131Z] OVERRIDE: holster-converse -> holster-spec (build keywords)
+[2026-09-07T23:30:33.131Z] CHECK: harness commands (H1 FIX)
+[2026-09-07T23:30:33.131Z] EXECUTE: workflow=holster-spec
+[2026-09-07T23:30:33.131Z] VARS: building for workflow=holster-spec
+[2026-09-07T23:30:33.131Z] VARS: built 2 vars
+[2026-09-07T23:30:33.131Z] EXEC: workflow=holster-spec, confidence=1.00, matcher=keyword, latency=1ms
+[2026-09-07T23:30:33.131Z] EXEC: calling pi.exec with 7 args
+[2026-09-07T23:30:33.131Z] TRANSFORM: instructing LLM to run: holster workflow run workflow run holster-spec --var description=remove the code for the mouse input and the cide for the prefix+m stuff. --var name=remove-the-code-for-the-mouse-input-and-the-cide-f

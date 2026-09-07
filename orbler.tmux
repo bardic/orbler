@@ -45,8 +45,6 @@ pi_hud_attention_key_default="A"
 pi_hud_mode_default="popup"
 pi_hud_height_default=8
 pi_orbs_max_default="5"
-pi_hud_mouse_click_default=0
-pi_hud_mouse_right_click_default=0
 
 # --- Read user overrides ---
 PI_STATE_INTERVAL=$(tmux_get "@pi_state_interval" "$pi_state_interval_default")
@@ -63,8 +61,6 @@ PI_HUD_ATTENTION_KEY=$(tmux_get "@pi_hud_attention_key" "$pi_hud_attention_key_d
 PI_HUD_MODE=$(tmux_get "@pi_hud_mode" "$pi_hud_mode_default")
 PI_HUD_HEIGHT=$(tmux_get "@pi_hud_height" "$pi_hud_height_default")
 PI_ORBS_MAX=$(tmux_get "@pi_orbs_max" "$pi_orbs_max_default")
-PI_HUD_MOUSE_CLICK=$(tmux_get "@pi_hud_mouse_click" "$pi_hud_mouse_click_default")
-PI_HUD_MOUSE_RIGHT_CLICK=$(tmux_get "@pi_hud_mouse_right_click" "$pi_hud_mouse_right_click_default")
 
 # --- Store configuration as tmux options (child scripts read these back) ---
 tmux set-option -g "@pi_state_interval" "$PI_STATE_INTERVAL"
@@ -81,8 +77,6 @@ tmux set-option -g "@pi_hud_attention_key" "$PI_HUD_ATTENTION_KEY"
 tmux set-option -g "@pi_hud_mode" "$PI_HUD_MODE"
 tmux set-option -g "@pi_hud_height" "$PI_HUD_HEIGHT"
 tmux set-option -g "@pi_orbs_max" "$PI_ORBS_MAX"
-tmux set-option -g "@pi_hud_mouse_click" "$PI_HUD_MOUSE_CLICK"
-tmux set-option -g "@pi_hud_mouse_right_click" "$PI_HUD_MOUSE_RIGHT_CLICK"
 
 # --- Initialize global state options ---
 tmux set-option -g "@pi_state_symbol" "$PI_SYMBOL_NONE"
@@ -99,20 +93,6 @@ tmux bind-key "$PI_HUD_KEY" run-shell "$CURRENT_DIR/scripts/pi_hud_popup.sh $PI_
 
 # prefix + A: open attention-only HUD (agents needing input)
 tmux bind-key "$PI_HUD_ATTENTION_KEY" run-shell "$CURRENT_DIR/scripts/pi_hud_popup.sh attention"
-
-# prefix + M: create a monitoring window with live pane captures
-tmux bind-key "M" run-shell -b "$CURRENT_DIR/scripts/pi_monitor_window.sh"
-
-# --- Mouse bindings ---
-# Click on the status-right orb area to open a native tmux menu with all agents.
-# Each row is a clickable item that jumps to that agent.
-# Left click → full menu | Right click → attention-only menu
-if [ "$PI_HUD_MOUSE_CLICK" = "1" ] || [ "$PI_HUD_MOUSE_CLICK" = "true" ]; then
-  tmux bind -n MouseDown1StatusRight run-shell "$CURRENT_DIR/scripts/pi_hud_menu.sh full"
-fi
-if [ "$PI_HUD_MOUSE_RIGHT_CLICK" = "1" ] || [ "$PI_HUD_MOUSE_RIGHT_CLICK" = "true" ]; then
-  tmux bind -n MouseDown3StatusRight run-shell "$CURRENT_DIR/scripts/pi_hud_menu.sh attention"
-fi
 
 # --- Start background watcher for notifications ---
 # The watcher runs continuously and sends desktop notifications when
