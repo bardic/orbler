@@ -45,8 +45,8 @@ pi_hud_attention_key_default="A"
 pi_hud_mode_default="popup"
 pi_hud_height_default=8
 pi_orbs_max_default="5"
-pi_hud_mouse_click_default=1
-pi_hud_mouse_right_click_default=1
+pi_hud_mouse_click_default=0
+pi_hud_mouse_right_click_default=0
 
 # --- Read user overrides ---
 PI_STATE_INTERVAL=$(tmux_get "@pi_state_interval" "$pi_state_interval_default")
