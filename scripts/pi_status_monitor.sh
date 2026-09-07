@@ -7,7 +7,7 @@
 # Original panes remain untouched!
 #
 
-set -euo pipefail
+set -uo pipefail
 
 CURRENT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
@@ -25,7 +25,6 @@ get_symbol() {
 # Build agent status list
 build_agent_list() {
   local found=false
-  local output=""
   local all_panes
   all_panes=$(tmux list-panes -a -F '#{pane_id}|#{session_name}:#{window_index}.#{pane_index}|#{pane_current_path}' 2>/dev/null || true)
   
@@ -44,14 +43,12 @@ build_agent_list() {
       symbol=$(get_symbol "$state")
       short_path=$(echo "$cwd" | sed "s|^$HOME|~|" | cut -c1-30)
       
-      output="$output  $symbol  $state    $location    $short_path\n"
+      printf "  %-4s %-10s  %-8s  %s\n" "$symbol" "$state" "$location" "$short_path"
     fi
   done <<< "$all_panes"
   
   if [ "$found" = false ]; then
     echo "  (No agents currently running)"
-  else
-    echo -e "$output"
   fi
 }
 
@@ -79,12 +76,9 @@ main() {
   local content
   content=$(generate_content)
   
-  # Calculate popup size based on terminal
-  local width=70
-  local height=12
-  
   # Show popup (E = exit on click/Enter)
-  echo "$content" | tmux display-popup -E -w "$width" -h "$height" -T "👀 Agent Status"
+  # Use -w 80% -h 80% for responsive sizing
+  echo "$content" | tmux display-popup -E -w 80% -h 80% -T "👀 Agent Status" -
 }
 
 main
