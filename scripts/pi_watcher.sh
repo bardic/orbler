@@ -81,10 +81,18 @@ update_orbs_tmux() {
   max=$(tmux_get "@pi_orbs_max" "5")
   local orbs
   orbs=$("$CURRENT_DIR/pi_orbs.sh" "$max" cached 2>/dev/null || true)
-  if [ -n "$orbs" ]; then
-    tmux set-option -g "@pi_orbs" "$orbs" 2>/dev/null || true
-  else
-    tmux set-option -g "@pi_orbs" "" 2>/dev/null || true
+  
+  # Get current orbs value
+  local current_orbs
+  current_orbs=$(tmux show-option -gqv "@pi_orbs" 2>/dev/null || echo "")
+  
+  # Only update if changed to avoid status bar blinking
+  if [ "$orbs" != "$current_orbs" ]; then
+    if [ -n "$orbs" ]; then
+      tmux set-option -g "@pi_orbs" "$orbs" 2>/dev/null || true
+    else
+      tmux set-option -g "@pi_orbs" "" 2>/dev/null || true
+    fi
   fi
 }
 

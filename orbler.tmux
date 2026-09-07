@@ -31,7 +31,7 @@ tmux_get() {
 }
 
 # --- Default options ---
-pi_state_interval_default=2
+pi_state_interval_default=5
 pi_state_symbol_thinking_default="🔴"
 pi_state_symbol_working_default="🟡"
 pi_state_symbol_idle_default="🟢"
