@@ -1,66 +1,26 @@
 # orbler
 
-A tmux plugin that detects the [pi](https://pi.dev) coding agent's harness state and shows it in your status bar. Know at a glance whether pi is **thinking** (waiting for the LLM), **working** (executing tools), or **idle** (waiting for your input).
+A tmux plugin that detects coding agent states (pi, Claude Code, OpenCode) and shows them in your status bar. Know at a glance whether your agent is **thinking** (waiting for LLM), **working** (executing tools), or **idle** (waiting for your input).
 
 Inspired by [herdr.dev](https://herdr.dev), but built as a tmux plugin so you don't need to leave your terminal.
 
-## Demo
-
-### Status bar — single active pane
-```
-🔴 thinking | 14:32
-🟡 working  | 14:33
-🟢 idle     | 14:34
-```
-
-### Status bar — all agents (orbs)
-```
-🔴🟢🟡🟢🟢 | 14:32
-```
-
-### HUD popup (prefix + H)
-```
-┌─────────────────────────────────────────┐
-│ Pi Agent HUD                            │
-│ 🟢 idle | 0:1.1* | ~/dev/holster       │
-│ 🟢 idle | 0:1.2  | ~/dev/holster       │
-│ 🔴 thinking | 0:3.1* | ~/dev/hud       │
-└─────────────────────────────────────────┘
-```
-
-### Attention popup (prefix + A)
-```
-┌─────────────────────────────────────────┐
-│ Attention Needed                        │
-│ 🟢 idle | 0:1.1* | ~/dev/holster       │  ← needs your input!
-│ 🟢 idle | 0:1.2  | ~/dev/holster       │  ← needs your input!
-└─────────────────────────────────────────┘
-```
-
-## Features
-
-- **Status bar indicator** — shows the active pane's pi state in real-time
-- **Full HUD popup** (`prefix + H`) — see all running pi agents across all panes, sorted by urgency
-- **Attention-only popup** (`prefix + A`) — quickly jump to agents that finished and need your input
-- **Desktop notifications** — get notified when an agent finishes work (busy → idle)
-- **Per-pane detection** — works across multiple tmux sessions and windows
-
 ## Installation
 
-### Using [TPM](https://github.com/tmux-plugins/tpm) (recommended)
+### Using [TPM](https://github.com/tmux-plugins/tpm) (Recommended)
 
-1. Add plugin to your `~/.tmux.conf`:
+1. **Add plugin to your `~/.tmux.conf`:**
    ```tmux
    set -g @plugin 'tj/orbler'
    ```
 
-2. Reload tmux config: `tmux source-file ~/.tmux.conf`
+2. **Reload tmux config:**
+   ```bash
+   tmux source-file ~/.tmux.conf
+   ```
 
-3. Install plugin: press `prefix + I` (capital I)
+3. **Install plugin:** Press `prefix + I` (capital I)
 
-**Supported agents:** pi, Claude Code, OpenCode (auto-detected)
-
-### Manual
+### Manual Installation
 
 Clone this repo and add to your `~/.tmux.conf`:
 
@@ -70,323 +30,308 @@ run-shell '~/path/to/orbler/orbler.tmux'
 
 Then reload: `tmux source-file ~/.tmux.conf`
 
+### Requirements
+
+- **tmux** 3.2+ (tested on 3.5–3.7)
+- **Bash** 4.0+
+- **fzf** (optional, for interactive HUD popup — falls back to tmux menu without it)
+- **jq** (optional, recommended for accurate session parsing)
+- **Linux or macOS**
+  - Linux: `notify-send` (libnotify) for notifications
+  - macOS: Native Notification Center support via `osascript`
+
+**Supported agents:** pi, Claude Code, OpenCode (auto-detected)
+
+---
+
+## Quick Start
+
+Add this minimal configuration to your `~/.tmux.conf`:
+
+```tmux
+# Load orbler
+run-shell '~/.tmux/plugins/orbler/orbler.tmux'
+
+# Show orbs in status bar (recommended)
+set -g status-right '#{@pi_orbs} | %H:%M'
+```
+
+Then reload: `tmux source-file ~/.tmux.conf`
+
+You'll now see colored orbs in your status bar showing all running agents!
+
+### Default Keybindings
+
+- **`prefix + a`** — Open HUD popup (all agents)
+- **`prefix + A`** — Open attention popup (agents needing input)
+- **Mouse click** on orbs — Open HUD popup
+- **Right-click** on orbs — Open attention popup
+
+---
+
+## Demo
+
+### Status Bar — All Agents (Orbs)
+```
+🔴🟢🟡🟢🟢 | 14:32
+```
+
+### Status Bar — Single Active Pane
+```
+🔴 thinking | 14:32
+🟡 working  | 14:33
+🟢 idle     | 14:34
+```
+
+### HUD Popup (prefix + a)
+```
+┌─────────────────────────────────────────┐
+│ Pi Agent HUD                            │
+│ 🟢 idle | 0:1.1* | ~/dev/holster       │
+│ 🟢 idle | 0:1.2  | ~/dev/holster       │
+│ 🔴 thinking | 0:3.1* | ~/dev/hud       │
+└─────────────────────────────────────────┘
+```
+
+### Attention Popup (prefix + A)
+```
+┌─────────────────────────────────────────┐
+│ Attention Needed                        │
+│ 🟢 idle | 0:1.1* | ~/dev/holster       │  ← needs your input!
+│ 🟢 idle | 0:1.2  | ~/dev/holster       │  ← needs your input!
+└─────────────────────────────────────────┘
+```
+
+---
+
+## Features
+
+- **Status bar indicator** — Shows active pane's agent state in real-time
+- **All agents view (orbs)** — Compact row of orbs for all running agents, sorted by urgency
+- **Full HUD popup** (`prefix + a`) — See all running agents across all panes
+- **Attention-only popup** (`prefix + A`) — Jump to agents that need your input
+- **Desktop notifications** — Get notified when an agent finishes (busy → idle)
+- **Mouse support** — Click orbs in status bar to open HUD
+- **Cross-platform** — Works on Linux and macOS
+- **Multi-agent support** — Detects pi, Claude Code, and OpenCode automatically
+
+---
+
 ## Usage
+
+### Status Bar — All Agents (Recommended)
+
+Show a compact row of orbs for **all running agents** across all panes. Sorted by urgency (error → idle → working → thinking).
+
+```tmux
+set -g status-right '#{@pi_orbs} | %H:%M'
+```
+
+Output example: `🔴🟢🟡🟢🟢+ | 14:32`
+
+**Change max orbs:**
+```tmux
+set -g @pi_orbs_max 6
+```
 
 ### Status Bar — Active Pane
 
-The plugin exposes two global tmux options that track the **currently active pane**:
-
-- `#{@pi_state}` — raw state text: `thinking`, `working`, `idle`, `error`, or `none`
-- `#{@pi_state_symbol}` — emoji symbol for the current state
-
-Add them to your status format:
+Track the **currently active pane's** agent state:
 
 ```tmux
 set -g status-right '#{@pi_state_symbol} #{@pi_state} | %H:%M'
 ```
 
+- `#{@pi_state}` — Raw state: `thinking`, `working`, `idle`, `error`, or `none`
+- `#{@pi_state_symbol}` — Emoji symbol for current state
+
 The state updates automatically when you focus a different pane or window.
-
-### Status Bar — All Agents (Orbs)
-
-Show a compact row of orbs for **all running pi agents** across all panes. Sorted by urgency (error → idle → working → thinking). Excess agents show as `+`.
-
-**Option 1: Real-time via watcher** (updates every 2s, recommended):
-```tmux
-set -g status-right '#{@pi_orbs} | %H:%M'
-```
-
-**Option 2: Accurate via shell** (updates every `status-interval`, default 15s):
-```tmux
-set -g status-right '#(~/path/to/orbler/scripts/pi_orbs.sh 5) | %H:%M'
-```
-
-Both produce output like: `🔴🟢🟡🟢🟢+ | 14:32`
-
-Change the max number of orbs:
-```tmux
-set -g @pi_orbs_max 6
-```
 
 ### Per-Pane Status
 
-If you want the status to reflect **each individual pane** (not just the active one), use the command directly in your status format:
+Show each individual pane's state (updates every `status-interval`):
 
 ```tmux
 set -g status-right '#(~/path/to/orbler/scripts/pi_status.sh #{pane_id}) | %H:%M'
 ```
 
-This evaluates once per `status-interval` (default 15s). Set it lower if you want faster updates:
-
+For faster updates, lower the interval:
 ```tmux
 set -g status-interval 5
 ```
 
-### HUD Popup — See All Agents
-
-Press `prefix + H` to open a popup listing all pi agents across all tmux panes, sorted by urgency:
-
-| State | Symbol | Meaning |
-|-------|--------|---------|
-| `idle` | 🟢 | Agent finished, waiting for your input |
-| `error` | ⚠️ | Agent encountered an error |
-| `working` | 🟡 | Agent is executing tools |
-| `thinking` | 🔴 | Agent is waiting for LLM response |
-
-Navigate with `↑/↓`, press `Enter` to jump to that pane, or `Ctrl-C` to close.
-
-Requires **fzf** for the interactive popup. If fzf is not installed, falls back to a tmux menu.
-
-**Mouse shortcut:** Click the orb area in the status bar (left-click on the orbs) to open the full HUD directly — no keyboard shortcut needed.
-
-### Attention Popup — Agents Needing Input
-
-Press `prefix + A` to open a popup showing only agents that are **idle** or **error** — the ones that need your attention. This is perfect when you have multiple agents running in background panes and want to quickly check which ones finished.
-
-**Mouse shortcut:** Right-click the orb area in the status bar to open the attention-only popup.
-
-### Notifications
-
-When enabled (default), a background watcher polls all panes and sends a desktop notification when a pane transitions from `thinking` or `working` to `idle`.
-
-Works on Linux with `notify-send` out of the box. You can also provide a custom hook:
-
-```tmux
-set -g @pi_notify_cmd "my-custom-notifier"
-```
-
-Or disable notifications entirely:
-
-```tmux
-set -g @pi_notify 0
-```
+---
 
 ## Configuration
 
-All options use the `@` prefix convention:
+All options use the `@` prefix:
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `@pi_state_interval` | `2` | Polling interval in seconds (background watcher) |
-| `@pi_state_symbol_thinking` | `🔴` | Symbol when pi is waiting for LLM response |
-| `@pi_state_symbol_working` | `🟡` | Symbol when pi is executing tools |
-| `@pi_state_symbol_idle` | `🟢` | Symbol when pi is waiting for user input |
-| `@pi_state_symbol_error` | `⚠️` | Symbol when pi encountered an error |
-| `@pi_state_symbol_none` | ` ` | Symbol when no pi is detected in the pane |
-| `@pi_state_format` | `#{pi_symbol} #{pi_state}` | Format string for status bar |
-| `@pi_orbs_max` | `5` | Max number of orbs to show in `#{@pi_orbs}` |
-| `@pi_hud_mouse_click` | `1` | Enable left-click on status-right orbs to open HUD |
-| `@pi_hud_mouse_right_click` | `1` | Enable right-click on status-right orbs for attention popup |
-| `@pi_notify` | `1` | Enable desktop notifications on busy→idle transitions |
+| `@pi_state_interval` | `5` | Polling interval in seconds |
+| `@pi_orbs_max` | `5` | Max number of orbs to show |
+| `@pi_hud_key` | `a` | HUD popup keybinding (prefix + a) |
+| `@pi_hud_attention_key` | `A` | Attention popup keybinding (prefix + A) |
+| `@pi_hud_mode` | `popup` | HUD mode: `popup`, `menu`, `window`, `split` |
+| `@pi_notify` | `1` | Enable desktop notifications |
 | `@pi_notify_cmd` | `notify-send` | Notification command |
-| `@pi_hud_key` | `H` | Keybinding to open the full HUD popup (prefix + H) |
-| `@pi_hud_attention_key` | `A` | Keybinding to open attention popup (prefix + A) |
-| `@pi_hud_mode` | `popup` | Default HUD mode: `popup`, `menu`, `window`, or `split` |
+| `@pi_hud_mouse_click` | `1` | Enable left-click on orbs for HUD |
+| `@pi_hud_mouse_right_click` | `1` | Enable right-click for attention popup |
 
-Example `~/.tmux.conf` overrides:
+### Customizing Symbols
 
 ```tmux
 set -g @pi_state_symbol_thinking "⏳"
+set -g @pi_state_symbol_working "⚙️"
 set -g @pi_state_symbol_idle "✅"
-set -g @pi_hud_key "p"        # prefix + p for HUD
-set -g @pi_hud_attention_key "n"  # prefix + n for attention
-set -g @pi_notify 0
+set -g @pi_state_symbol_error "❌"
 ```
 
-### HUD Modes
+### Example Configuration
+
+```tmux
+# Orbler settings
+set -g @pi_orbs_max 6
+set -g @pi_state_interval 5
+set -g @pi_hud_key "a"
+set -g @pi_hud_attention_key "A"
+set -g @pi_notify 1
+
+# Custom symbols
+set -g @pi_state_symbol_thinking "🧠"
+set -g @pi_state_symbol_working "🔨"
+set -g @pi_state_symbol_idle "✨"
+
+# Status bar
+set -g status-right '#{@pi_orbs} | %H:%M'
+```
+
+---
+
+## HUD Modes
 
 | Mode | Behavior |
 |------|----------|
-| `popup` | Opens a temporary popup overlay (default, requires fzf) |
-| `menu` | Opens a tmux native menu (no fzf required) |
-| `window` | Opens a new tmux window with a persistent live HUD |
-| `split` | Opens a split pane with a persistent live HUD |
+| `popup` | Temporary popup overlay (default, requires fzf) |
+| `menu` | Native tmux menu (no fzf required) |
+| `window` | New tmux window with persistent live HUD |
+| `split` | Split pane with persistent live HUD |
 
-## How It Works
+Change mode:
+```tmux
+set -g @pi_hud_mode menu
+```
 
-The plugin detects pi's state by:
+---
 
-1. **Finding the pi process** in each pane's process tree:
-   - Checks child processes for `PI_CODING_AGENT=true` in `/proc/<pid>/environ`
-   - Checks the main harness process by reading `/proc/<pid>/cmdline` for `argv[0] == "pi"`
-2. **Reading the session file** from `PI_SESSION_FILE` (on child processes) or locating it via the harness's working directory
-3. **Parsing the JSONL session** to find the current leaf entry on the active branch
-4. **Mapping the leaf entry** to a state:
-   - `user` message → **thinking** (waiting for LLM)
-   - `assistant` with `stopReason: "toolUse"` → **working** (executing tools)
-   - `assistant` with `stopReason: "stop"` / `"length"` → **idle** (waiting for input)
-   - `toolResult` or `bashExecution` → **thinking** (results sent back to LLM)
-   - `compaction` → **working**
+## Notifications
 
-The parser uses `jq` if available for accurate tree traversal; otherwise it falls back to a simpler grep-based heuristic.
+Background watcher sends desktop notifications when an agent transitions from busy → idle.
 
-## Requirements
+**Disable notifications:**
+```tmux
+set -g @pi_notify 0
+```
 
-- tmux 3.2+ (tested on 3.5–3.7)
-- Bash 4.0+
-- `fzf` (optional, for the interactive HUD popup — falls back to tmux menu without it)
-- `jq` (optional, recommended for accurate session parsing)
-- Linux: `notify-send` (libnotify) for notifications
-- **Linux only** — relies on `/proc` for process inspection
+**Custom notification command:**
+```tmux
+set -g @pi_notify_cmd "my-notifier"
+```
 
-## Troubleshooting
+**macOS:** Uses native `osascript` notifications automatically.
 
-### State shows `none` even though pi is running
-
-1. Check that pi is running inside the tmux pane (not in a separate terminal).
-2. Verify the pi process is visible in the pane's process tree:
-   ```bash
-   tmux list-panes -t %4 -F '#{pane_pid}' | xargs -I{} ps -o pid,cmd --ppid {}
-   ```
-3. Make sure `jq` is installed for reliable parsing.
-
-### Notifications not working
-
-1. Check that `@pi_notify` is set to `1`.
-2. Verify your notification command works standalone:
-   ```bash
-   notify-send "Test" "Message"
-   ```
-3. On some Linux setups, `notify-send` from a tmux background process may not reach the user's DBus session. Try setting a custom hook:
-   ```tmux
-   set -g @pi_notify_cmd "export DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id - u)/bus; notify-send"
-   ```
-
-### Status updates feel slow
-
-- For per-pane status, lower `status-interval`.
-- For active-pane status, the hooks update instantly on pane focus. The background watcher also polls every 2s.
-
-### HUD popup doesn't open
-
-- Check that fzf is installed (`which fzf`). If not, the plugin falls back to a tmux menu.
-- Some terminals may not support tmux popups. Try a different `@pi_hud_mode`:
-  ```tmux
-  set -g @pi_hud_mode menu
-  ```
-
-## License
-
-MIT
+---
 
 ## Theme Support
 
-The plugin automatically detects your tmux theme colors and applies them to popups and menus.
+The plugin auto-detects your tmux theme colors and applies them to popups and menus.
 
 ### Auto-Detected Themes
 
-- **Dracula** - Purple accent on dark background
-- **Catppuccin** - Lavender accent on dark background  
-- **Nord** - Purple accent on blue-gray background
-- **Gruvbox** - Red accent on dark brown background
-- **Tokyo Night** - Purple accent on dark blue background
+- Dracula, Catppuccin, Nord, Gruvbox, Tokyo Night
 
 ### Manual Override
 
-Add these to your `~/.tmux.conf` **before** loading the plugin:
+Add to `~/.tmux.conf` **before** loading the plugin:
 
 ```tmux
 # Popup colors
-set -g @pi_hud_bg "#282a36"        # Background
-set -g @pi_hud_fg "#f8f8f2"        # Foreground
-
-# Menu colors
-set -g @pi_hud_menu_bg "#282a36"           # Menu background
-set -g @pi_hud_menu_fg "#f8f8f2"           # Menu foreground
-set -g @pi_hud_menu_highlight "#bd93f9"    # Selected row highlight
-
-# Or use theme variables (works with popular themes)
-# set -g @thm_bg "#282a36"
-# set -g @thm_fg "#f8f8f2"
-```
-
-### Example: Dracula Theme
-
-```tmux
-set -g @theme "dracula"
 set -g @pi_hud_bg "#282a36"
 set -g @pi_hud_fg "#f8f8f2"
-set -g @pi_hud_menu_highlight "#bd93f9"
-set -g @plugin 'tj/orbler'
-```
-
-### Example: Catppuccin Mocha
-
-```tmux
-set -g @theme "catppuccin-mocha"
-set -g @pi_hud_bg "#1e1e2e"
-set -g @pi_hud_fg "#cdd6f4"
-set -g @pi_hud_menu_highlight "#cba6f7"
-set -g @plugin 'tj/orbler'
-```
-
-### Disable Theme Colors
-
-Use tmux defaults:
-
-```tmux
-set -g @pi_hud_bg "default"
-set -g @pi_hud_fg "default"
-```
-
-
-## Theme Customization
-
-The plugin automatically detects your tmux theme colors and applies them to popups and menus.
-
-### Auto-Detection
-
-The plugin reads colors from:
-- Popular themes: Dracula, Catppuccin, Nord, Gruvbox, TokyoNight
-- tmux built-in options: `status-style`, `status-bg`, `status-fg`
-- Theme variables: `@thm_*`, `@dracula_*`, `@catppuccin_*`, etc.
-
-### Manual Override
-
-Add these to your `~/.tmux.conf` **before** loading the plugin:
-
-```tmux
-# Popup colors
-set -g @pi_hud_bg "#282a36"      # Background
-set -g @pi_hud_fg "#f8f8f2"      # Foreground
 
 # Menu colors
-set -g @pi_hud_menu_bg "#282a36"        # Menu background
-set -g @pi_hud_menu_fg "#f8f8f2"        # Menu foreground
-set -g @pi_hud_menu_highlight "#bd93f9" # Selected row highlight
-
-# Example: Dracula theme
-set -g @pi_hud_bg "#282a36"
-set -g @pi_hud_fg "#f8f8f2"
 set -g @pi_hud_menu_bg "#282a36"
 set -g @pi_hud_menu_fg "#f8f8f2"
 set -g @pi_hud_menu_highlight "#bd93f9"
-
-# Example: Catppuccin Mocha
-set -g @pi_hud_bg "#1e1e2e"
-set -g @pi_hud_fg "#cdd6f4"
-set -g @pi_hud_menu_bg "#1e1e2e"
-set -g @pi_hud_menu_fg "#cdd6f4"
-set -g @pi_hud_menu_highlight "#cba6f7"
-
-# Example: Nord
-set -g @pi_hud_bg "#2e3440"
-set -g @pi_hud_fg "#eceff4"
-set -g @pi_hud_menu_bg "#2e3440"
-set -g @pi_hud_menu_fg "#eceff4"
-set -g @pi_hud_menu_highlight "#b48ead"
 ```
 
-### Test Current Theme Detection
+### Test Theme Detection
 
 ```bash
 ~/path/to/orbler/scripts/theme.sh
 ```
 
-Outputs detected colors:
+---
+
+## How It Works
+
+1. **Process detection** — Finds agent processes in each pane's process tree via `pgrep`
+2. **Session file lookup** — Reads the agent's session file (JSONL format)
+3. **State parsing** — Determines state from the last message:
+   - `user` → **thinking** (waiting for LLM)
+   - `assistant` + `toolUse` → **working** (executing tools)
+   - `assistant` + `stop` → **idle** (waiting for input)
+   - `error` → **error**
+4. **State aggregation** — Combines all pane states into orbs for status bar
+
+---
+
+## Troubleshooting
+
+### State shows `none` even though agent is running
+
+1. Verify agent is running inside the tmux pane
+2. Check process tree:
+   ```bash
+   tmux list-panes -t %4 -F '#{pane_pid}' | xargs -I{} ps -o pid,cmd --ppid {}
+   ```
+3. Install `jq` for reliable parsing
+
+### Notifications not working
+
+**Linux:**
+```bash
+notify-send "Test" "Message"
 ```
-bg=#1e1e2e
-fg=#cdd6f4
-highlight=#cba6f7
-border=#6c7086
+
+**macOS:** Should work automatically. Test with:
+```bash
+osascript -e 'display notification "Test" with title "orbler"'
 ```
+
+### HUD popup doesn't open
+
+- Install fzf: `brew install fzf` (macOS) or `sudo apt install fzf` (Linux)
+- Or switch to menu mode: `set -g @pi_hud_mode menu`
+
+### Status updates feel slow
+
+- Lower `status-interval` for per-pane status
+- Use `#{@pi_orbs}` for real-time updates (via background watcher)
+
+---
+
+## License
+
+MIT
+
+## Contributing
+
+Agent modules live in `agents/`. See `agents/template.sh` for the interface.
+
+To add support for a new agent:
+1. Copy `agents/template.sh` to `agents/<agent-name>.sh`
+2. Implement `detect()`, `get_session()`, `get_state()`, `get_name()`
+3. Test with `scripts/detect_agents.sh <pane_id>`
+
+See [AGENTS.md](AGENTS.md) for details.
