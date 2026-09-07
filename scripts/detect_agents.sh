@@ -24,28 +24,31 @@ get_pane_pids() {
     return
   fi
   
-  local all_pids="$pane_pid"
-  local queue="$pane_pid"
-  local children
-  
-  while [ -n "$queue" ]; do
-    children=$(ps -o pid= --ppid "$(echo "$queue" | tr '\n' ',' | sed 's/,$//')" 2>/dev/null | awk '{print $1}' | grep -v '^$' || true)
-    if [ -z "$children" ]; then
-      break
+  # Use recursive function to get all child PIDs
+  get_all_descendants() {
+    local parent="$1"
+    echo "$parent"
+    
+    # Try pgrep first (works on both Linux and macOS)
+    if command -v pgrep >/dev/null 2>&1; then
+      local children
+      children=$(pgrep -P "$parent" 2>/dev/null || true)
+      while read -r child; do
+        [ -z "$child" ] && continue
+        get_all_descendants "$child"
+      done <<< "$children"
+    else
+      # Fallback to ps (Linux syntax)
+      local children
+      children=$(ps -o pid= --ppid "$parent" 2>/dev/null | grep -v '^$' || true)
+      while read -r child; do
+        [ -z "$child" ] && continue
+        get_all_descendants "$child"
+      done <<< "$children"
     fi
-    queue=""
-    while read -r child; do
-      [ -z "$child" ] && continue
-      if ! echo "$all_pids" | grep -qw "$child"; then
-        all_pids="$all_pids
-$child"
-        queue="$queue
-$child"
-      fi
-    done <<< "$children"
-  done
+  }
   
-  echo "$all_pids" | grep -v '^$'
+  get_all_descendants "$pane_pid" | sort -u | grep -v '^$'
 }
 
 # Load agent modules and detect

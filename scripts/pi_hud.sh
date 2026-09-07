@@ -80,14 +80,19 @@ main() {
       symbol=$(get_symbol "$state")
       urgency=$(urgency_score "$state")
       
-      # Get last activity time
+      # Get last activity time (cross-platform)
       local activity_str=""
+      local start_time
       if [ -d "/proc/$pane_pid" ]; then
-        local start_time
+        # Linux
         start_time=$(stat -c %Y "/proc/$pane_pid" 2>/dev/null || echo "$now")
-        local elapsed=$((now - start_time))
-        activity_str=$(format_duration "$elapsed")
+      elif command -v stat >/dev/null 2>&1; then
+        # macOS - try BSD stat
+        start_time=$(stat -f %m -t %S "$pane_pid" 2>/dev/null || ps -o lstart= -p "$pane_pid" 2>/dev/null | xargs -I {} date -j -f "%a %b %d %H:%M:%S %Y" "{}" +%s 2>/dev/null || echo "$now")
       fi
+      start_time=${start_time:-$now}
+      local elapsed=$((now - start_time))
+      activity_str=$(format_duration "$elapsed")
       
       # Active indicator
       local active_marker=""
