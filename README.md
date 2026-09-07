@@ -64,43 +64,6 @@ You'll now see colored orbs in your status bar showing all running agents!
 
 - **`prefix + a`** — Open HUD popup (all agents)
 - **`prefix + A`** — Open attention popup (agents needing input)
-- **Mouse click** on orbs — Open HUD popup
-- **Right-click** on orbs — Open attention popup
-
----
-
-## Demo
-
-### Status Bar — All Agents (Orbs)
-```
-🔴🟢🟡🟢🟢 | 14:32
-```
-
-### Status Bar — Single Active Pane
-```
-🔴 thinking | 14:32
-🟡 working  | 14:33
-🟢 idle     | 14:34
-```
-
-### HUD Popup (prefix + a)
-```
-┌─────────────────────────────────────────┐
-│ Pi Agent HUD                            │
-│ 🟢 idle | 0:1.1* | ~/dev/holster       │
-│ 🟢 idle | 0:1.2  | ~/dev/holster       │
-│ 🔴 thinking | 0:3.1* | ~/dev/hud       │
-└─────────────────────────────────────────┘
-```
-
-### Attention Popup (prefix + A)
-```
-┌─────────────────────────────────────────┐
-│ Attention Needed                        │
-│ 🟢 idle | 0:1.1* | ~/dev/holster       │  ← needs your input!
-│ 🟢 idle | 0:1.2  | ~/dev/holster       │  ← needs your input!
-└─────────────────────────────────────────┘
-```
 
 ---
 
@@ -111,7 +74,6 @@ You'll now see colored orbs in your status bar showing all running agents!
 - **Full HUD popup** (`prefix + a`) — See all running agents across all panes
 - **Attention-only popup** (`prefix + A`) — Jump to agents that need your input
 - **Desktop notifications** — Get notified when an agent finishes (busy → idle)
-- **Mouse support** — Click orbs in status bar to open HUD
 - **Cross-platform** — Works on Linux and macOS
 - **Multi-agent support** — Detects pi, Claude Code, and OpenCode automatically
 

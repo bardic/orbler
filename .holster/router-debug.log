@@ -244,3 +244,13 @@
 [2026-09-07T23:30:33.131Z] EXEC: workflow=holster-spec, confidence=1.00, matcher=keyword, latency=1ms
 [2026-09-07T23:30:33.131Z] EXEC: calling pi.exec with 7 args
 [2026-09-07T23:30:33.131Z] TRANSFORM: instructing LLM to run: holster workflow run workflow run holster-spec --var description=remove the code for the mouse input and the cide for the prefix+m stuff. --var name=remove-the-code-for-the-mouse-input-and-the-cide-f
+[2026-09-07T23:34:05.483Z] INPUT: source=interactive text="clean up the readme. the demo isn't really needed. it's just a repeat of the nex..."
+[2026-09-07T23:34:05.484Z] HYBRID: Sync match: undefined (latency: 1ms)
+[2026-09-07T23:34:05.484Z] CLASSIFY: workflow=holster-converse
+[2026-09-07T23:34:05.484Z] CHECK: harness commands (H1 FIX)
+[2026-09-07T23:34:05.484Z] EXECUTE: workflow=holster-converse
+[2026-09-07T23:34:05.484Z] VARS: building for workflow=holster-converse
+[2026-09-07T23:34:05.484Z] VARS: built 1 vars
+[2026-09-07T23:34:05.484Z] EXEC: workflow=holster-converse, confidence=1.00, matcher=keyword, latency=1ms
+[2026-09-07T23:34:05.484Z] EXEC: calling pi.exec with 5 args
+[2026-09-07T23:34:05.484Z] TRANSFORM: instructing LLM to run: holster workflow run workflow run holster-converse --var question=clean up the readme. the demo isn't really needed. it's just a repeat of the next section
