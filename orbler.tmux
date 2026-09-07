@@ -101,7 +101,7 @@ tmux bind-key "$PI_HUD_KEY" run-shell "$CURRENT_DIR/scripts/pi_hud_popup.sh $PI_
 tmux bind-key "$PI_HUD_ATTENTION_KEY" run-shell "$CURRENT_DIR/scripts/pi_hud_popup.sh attention"
 
 # prefix + M: popup showing all agent statuses
-tmux bind-key "M" run-shell "$CURRENT_DIR/scripts/pi_status_monitor.sh"
+tmux bind-key "M" run-shell -b "$CURRENT_DIR/scripts/pi_status_monitor.sh"
 
 # --- Mouse bindings ---
 # Click on the status-right orb area to open a native tmux menu with all agents.

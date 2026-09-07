@@ -193,3 +193,13 @@
 [2026-09-07T14:23:59.052Z] EXEC: workflow=holster-spec, confidence=1.00, matcher=keyword, latency=0ms
 [2026-09-07T14:23:59.052Z] EXEC: calling pi.exec with 7 args
 [2026-09-07T14:23:59.052Z] TRANSFORM: instructing LLM to run: holster workflow run workflow run holster-spec --var description=prefix+m is empty --var name=prefixm-is-empty
+[2026-09-07T14:30:00.352Z] INPUT: source=interactive text="nope..."
+[2026-09-07T14:30:00.353Z] HYBRID: Sync match: undefined (latency: 1ms)
+[2026-09-07T14:30:00.353Z] CLASSIFY: workflow=holster-converse
+[2026-09-07T14:30:00.353Z] CHECK: harness commands (H1 FIX)
+[2026-09-07T14:30:00.353Z] EXECUTE: workflow=holster-converse
+[2026-09-07T14:30:00.353Z] VARS: building for workflow=holster-converse
+[2026-09-07T14:30:00.353Z] VARS: built 1 vars
+[2026-09-07T14:30:00.353Z] EXEC: workflow=holster-converse, confidence=1.00, matcher=keyword, latency=1ms
+[2026-09-07T14:30:00.353Z] EXEC: calling pi.exec with 5 args
+[2026-09-07T14:30:00.353Z] TRANSFORM: instructing LLM to run: holster workflow run workflow run holster-converse --var question=nope
