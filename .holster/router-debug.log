@@ -254,3 +254,14 @@
 [2026-09-07T23:34:05.484Z] EXEC: workflow=holster-converse, confidence=1.00, matcher=keyword, latency=1ms
 [2026-09-07T23:34:05.484Z] EXEC: calling pi.exec with 5 args
 [2026-09-07T23:34:05.484Z] TRANSFORM: instructing LLM to run: holster workflow run workflow run holster-converse --var question=clean up the readme. the demo isn't really needed. it's just a repeat of the next section
+[2026-09-07T23:40:39.936Z] INPUT: source=interactive text="add unlisence. update readme. does oit really need to contain my name tj? Add pl..."
+[2026-09-07T23:40:39.937Z] HYBRID: Sync match: undefined (latency: 1ms)
+[2026-09-07T23:40:39.937Z] CLASSIFY: workflow=holster-converse
+[2026-09-07T23:40:39.937Z] CHECK: harness commands (H1 FIX)
+[2026-09-07T23:40:39.937Z] EXECUTE: workflow=holster-converse
+[2026-09-07T23:40:39.937Z] VARS: building for workflow=holster-converse
+[2026-09-07T23:40:39.937Z] VARS: built 1 vars
+[2026-09-07T23:40:39.937Z] EXEC: workflow=holster-converse, confidence=1.00, matcher=keyword, latency=1ms
+[2026-09-07T23:40:39.937Z] EXEC: calling pi.exec with 5 args
+[2026-09-07T23:40:39.937Z] TRANSFORM: instructing LLM to run: holster workflow run workflow run holster-converse --var question=add unlisence. update readme. does oit really need to contain my name tj? Add plugin to your ~/.tmux.conf:
+set -g @plugin 'tj/orbler'

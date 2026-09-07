@@ -10,7 +10,11 @@ Inspired by [herdr.dev](https://herdr.dev), but built as a tmux plugin so you do
 
 1. **Add plugin to your `~/.tmux.conf`:**
    ```tmux
-   set -g @plugin 'tj/orbler'
+   # For GitLab (recommended)
+   set -g @plugin 'https://gitlab.com/openbracket/orbler.git'
+   
+   # Or if you've forked it to your own account
+   # set -g @plugin 'your-username/orbler'
    ```
 
 2. **Reload tmux config:**
@@ -285,7 +289,9 @@ osascript -e 'display notification "Test" with title "orbler"'
 
 ## License
 
-MIT
+This project is licensed under the **Unlicense** — see the [UNLICENSE](UNLICENSE) file for details.
+
+In short: **This is public domain software.** Do whatever you want with it.
 
 ## Contributing
 
