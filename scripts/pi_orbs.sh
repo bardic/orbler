@@ -13,63 +13,36 @@
 set -euo pipefail
 
 CURRENT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$CURRENT_DIR/lib.sh"
+
 MAX="${1:-5}"
 MODE="${2:-accurate}"
 
-# State priority for sorting (higher = more urgent)
-urgency_score() {
-  case "$1" in
-    error)    echo 4 ;;
-    idle)     echo 3 ;;
-    working)  echo 2 ;;
-    thinking) echo 1 ;;
-    *)        echo 0 ;;
-  esac
-}
-
-# Get symbol for state
-get_symbol() {
-  case "$1" in
-    thinking) echo "🔴" ;;
-    working)  echo "🟡" ;;
-    idle)     echo "🟢" ;;
-    error)    echo "⚠️" ;;
-    *)        echo "" ;;
-  esac
-}
-
 # Fast cached path: read from watcher state file
 cached_orbs() {
-  local STATE_FILE="/tmp/orbler-states"
+  local state_file="/tmp/orbler-states"
   
-  if [ ! -f "$STATE_FILE" ] || [ ! -s "$STATE_FILE" ]; then
-    return 1
-  fi
+  [ ! -f "$state_file" ] || [ ! -s "$state_file" ] && return 1
   
-  local orbs=""
-  local count=0
+  local orbs="" count=0
   
   while IFS=':' read -r pane_id state; do
     [ -z "$pane_id" ] && continue
     
-    if ! tmux list-panes -a -F '#{pane_id}' 2>/dev/null | grep -q "^${pane_id}$"; then
-      continue
-    fi
+    # Verify pane still exists
+    tmux list-panes -a -F '#{pane_id}' 2>/dev/null | grep -q "^${pane_id}$" || continue
     
     if [ "$state" != "none" ]; then
       orbs="${orbs}$(get_symbol "$state")"
       count=$((count + 1))
-      if [ "$count" -ge "$MAX" ]; then
-        break
-      fi
+      [ "$count" -ge "$MAX" ] && break
     fi
-  done < <(grep -v ':none$' "$STATE_FILE" 2>/dev/null | sort -t: -k2 -r 2>/dev/null || true)
+  done < <(grep -v ':none$' "$state_file" 2>/dev/null | sort -t: -k2 -r 2>/dev/null || true)
   
+  # Add "+" if more agents than displayed
   local total
-  total=$(grep -cv ':none$' "$STATE_FILE" 2>/dev/null || echo 0)
-  if [ "$total" -gt "$MAX" ]; then
-    orbs="${orbs}+"
-  fi
+  total=$(grep -cv ':none$' "$state_file" 2>/dev/null || echo 0)
+  [ "$total" -gt "$MAX" ] && orbs="${orbs}+"
   
   echo "$orbs"
 }
@@ -83,40 +56,35 @@ accurate_orbs() {
   while read -r pane_id; do
     [ -z "$pane_id" ] && continue
     
-    # Detect agents using modular system
-    local agents
+    # Detect agents in this pane
+    local agents state urgency symbol
     agents=$("$CURRENT_DIR/detect_agents.sh" "$pane_id" 2>/dev/null || true)
     [ -z "$agents" ] && continue
     
-    # Get state from first agent
-    local state
     state=$(echo "$agents" | head -n1 | cut -d: -f3)
     
     if [ -n "$state" ] && [ "$state" != "none" ]; then
-      local urgency
       urgency=$(urgency_score "$state")
-      output="$output${urgency}"$'\t'"$(get_symbol "$state")"$'\n'
+      symbol=$(get_symbol "$state")
+      output="${output}${urgency}"$'\t'"${symbol}"$'\n'
     fi
   done <<< "$all_panes"
   
-  if [ -z "$output" ]; then
-    echo ""
-    return 0
-  fi
+  [ -z "$output" ] && echo "" && return 0
   
+  # Sort by urgency and take top MAX
   local orbs
   orbs=$(echo "$output" | grep -v '^$' | sort -t$'\t' -k1,1nr | head -n "$MAX" | cut -f2 | tr -d '\n')
   
+  # Add "+" if more agents than displayed
   local total
   total=$(echo "$output" | grep -c '^' || echo 0)
-  if [ "$total" -gt "$MAX" ]; then
-    orbs="${orbs}+"
-  fi
+  [ "$total" -gt "$MAX" ] && orbs="${orbs}+"
   
   echo "$orbs"
 }
 
-# Main
+# Main execution
 if [ "$MODE" = "cached" ]; then
   cached_orbs || accurate_orbs
 else

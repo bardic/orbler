@@ -13,44 +13,14 @@
 set -euo pipefail
 
 CURRENT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$CURRENT_DIR/lib.sh"
+
 FORMAT="${1:-default}"
 MAX_AGENTS="${2:-0}"
 
 # tmux format string with pipe delimiter
 TMUX_DELIM="|"
 TMUX_FMT="#{pane_id}${TMUX_DELIM}#{session_name}${TMUX_DELIM}#{window_index}${TMUX_DELIM}#{window_name}${TMUX_DELIM}#{pane_index}${TMUX_DELIM}#{pane_pid}${TMUX_DELIM}#{pane_current_path}${TMUX_DELIM}#{pane_active}"
-
-# Urgency score for sorting (higher = needs attention more)
-urgency_score() {
-  case "$1" in
-    error)    echo 4 ;;
-    idle)     echo 3 ;;
-    working)  echo 2 ;;
-    thinking) echo 1 ;;
-    *)        echo 0 ;;
-  esac
-}
-
-# Get symbol for state
-get_symbol() {
-  case "$1" in
-    thinking) echo "🔴" ;;
-    working)  echo "🟡" ;;
-    idle)     echo "🟢" ;;
-    error)    echo "⚠️" ;;
-    *)        echo " " ;;
-  esac
-}
-
-# Format seconds into human-readable duration
-format_duration() {
-  local seconds="$1"
-  if [ "$seconds" -lt 60 ]; then
-    echo "${seconds}s"
-  elif [ "$seconds" -lt 3600 ]; then
-    echo "$((seconds / 60))m"
-  else
-    echo "$((seconds / 3600))h"
   fi
 }
 

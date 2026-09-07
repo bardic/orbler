@@ -9,53 +9,15 @@
 set -euo pipefail
 
 CURRENT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$CURRENT_DIR/lib.sh"
+
 PANE_ID="${1:-}"
+[ -z "$PANE_ID" ] && exit 0
 
-if [ -z "$PANE_ID" ]; then
-  exit 0
-fi
-
-# Read tmux option with fallback
-tmux_get() {
-  local option=$1
-  local default_value=$2
-  local value
-  value=$(tmux show-option -gqv "$option" 2>/dev/null)
-  if [ -z "$value" ]; then
-    echo "$default_value"
-  else
-    echo "$value"
-  fi
-}
-
+# Get state and symbol
 state=$("$CURRENT_DIR/pi_state.sh" "$PANE_ID" 2>/dev/null || echo "none")
+symbol=$(tmux_get "@pi_state_symbol_${state}" "")
 
-# Read symbols from tmux options
-PI_SYMBOL_THINKING=$(tmux_get "@pi_state_symbol_thinking" "🔴")
-PI_SYMBOL_WORKING=$(tmux_get "@pi_state_symbol_working" "🟡")
-PI_SYMBOL_IDLE=$(tmux_get "@pi_state_symbol_idle" "🟢")
-PI_SYMBOL_ERROR=$(tmux_get "@pi_state_symbol_error" "⚠️")
-PI_SYMBOL_NONE=$(tmux_get "@pi_state_symbol_none" "")
-
-symbol=""
-case "$state" in
-  thinking)
-    symbol="$PI_SYMBOL_THINKING"
-    ;;
-  working)
-    symbol="$PI_SYMBOL_WORKING"
-    ;;
-  idle)
-    symbol="$PI_SYMBOL_IDLE"
-    ;;
-  error)
-    symbol="$PI_SYMBOL_ERROR"
-    ;;
-  none)
-    symbol="$PI_SYMBOL_NONE"
-    ;;
-esac
-
-# Update global tmux options for status bar reference
+# Update global tmux options
 tmux set-option -g "@pi_state" "$state"
 tmux set-option -g "@pi_state_symbol" "$symbol"
