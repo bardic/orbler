@@ -1,15 +1,44 @@
 #!/usr/bin/env bash
 #
-# theme.sh — detect and return tmux theme colors
-#
-# Usage: theme.sh <color-name>
-#   bg        - background color
-#   fg        - foreground color
-#   highlight - highlight/accent color
-#   border    - border color
+# theme.sh — auto-detect tmux theme colors for HUD popups and menus
 #
 
 set -euo pipefail
+
+CURRENT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$CURRENT_DIR/lib.sh"
+
+# Named color constants for popular themes
+# Dracula theme
+DRACULA_BG="#282a36"
+DRACULA_FG="#f8f8f2"
+DRACULA_HIGHLIGHT="#bd93f9"
+DRACULA_BORDER="#6272a4"
+
+# Catppuccin Mocha
+CATPPUCCIN_BG="#1e1e2e"
+CATPPUCCIN_FG="#cdd6f4"
+CATPPUCCIN_HIGHLIGHT="#cba6f7"
+CATPPUCCIN_BORDER="#6c7086"
+
+# Nord
+NORD_BG="#2e3440"
+NORD_FG="#eceff4"
+NORD_HIGHLIGHT="#b48ead"
+NORD_BORDER="#4c566a"
+
+# Gruvbox
+GRUVBOX_BG="#282828"
+GRUVBOX_FG="#ebdbb2"
+GRUVBOX_HIGHLIGHT="#d3869b"
+GRUVBOX_BORDER="#504945"
+
+# Tokyonight
+TOKYO_BG="#1a1b26"
+TOKYO_FG="#c0caf5"
+TOKYO_HIGHLIGHT="#bb9af7"
+TOKYO_BORDER="#414868"
+
 
 # Read tmux option with fallback
 
@@ -90,34 +119,34 @@ get_theme() {
   # Set defaults based on detected theme
   case "$theme_name" in
     *dracula*)
-      bg="#282a36"
-      fg="#f8f8f2"
-      highlight="#bd93f9"
-      border="#6272a4"
+      bg="$DRACULA_BG"
+      fg="$DRACULA_FG"
+      highlight="$DRACULA_HIGHLIGHT"
+      border="$DRACULA_BORDER"
       ;;
     *catppuccin*|*mocha*)
-      bg="#1e1e2e"
-      fg="#cdd6f4"
-      highlight="#cba6f7"
-      border="#6c7086"
+      bg="$CATPPUCCIN_BG"
+      fg="$CATPPUCCIN_FG"
+      highlight="$CATPPUCCIN_HIGHLIGHT"
+      border="$CATPPUCCIN_BORDER"
       ;;
     *nord*)
-      bg="#2e3440"
-      fg="#eceff4"
-      highlight="#b48ead"
-      border="#4c566a"
+      bg="$NORD_BG"
+      fg="$NORD_FG"
+      highlight="$NORD_HIGHLIGHT"
+      border="$NORD_BORDER"
       ;;
     *gruvbox*)
-      bg="#282828"
-      fg="#ebdbb2"
-      highlight="#d3869b"
-      border="#504945"
+      bg="$GRUVBOX_BG"
+      fg="$GRUVBOX_FG"
+      highlight="$GRUVBOX_HIGHLIGHT"
+      border="$GRUVBOX_BORDER"
       ;;
     *tokyonight*)
-      bg="#1a1b26"
-      fg="#c0caf5"
-      highlight="#bb9af7"
-      border="#414868"
+      bg="$TOKYO_BG"
+      fg="$TOKYO_FG"
+      highlight="$TOKYO_HIGHLIGHT"
+      border="$TOKYO_BORDER"
       ;;
     *)
       # Generic dark theme defaults
