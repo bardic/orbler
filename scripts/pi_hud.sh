@@ -21,8 +21,6 @@ MAX_AGENTS="${2:-0}"
 # tmux format string with pipe delimiter
 TMUX_DELIM="|"
 TMUX_FMT="#{pane_id}${TMUX_DELIM}#{session_name}${TMUX_DELIM}#{window_index}${TMUX_DELIM}#{window_name}${TMUX_DELIM}#{pane_index}${TMUX_DELIM}#{pane_pid}${TMUX_DELIM}#{pane_current_path}${TMUX_DELIM}#{pane_active}"
-  fi
-}
 
 # Get all panes and detect agents
 main() {
