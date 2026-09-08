@@ -12,17 +12,6 @@
 set -euo pipefail
 
 # Read tmux option with fallback
-tmux_get() {
-  local option="$1"
-  local default="$2"
-  local value
-  value=$(tmux show-option -gqv "$option" 2>/dev/null || true)
-  if [ -z "$value" ]; then
-    echo "$default"
-  else
-    echo "$value"
-  fi
-}
 
 # Try to get a color from various sources
 get_color() {

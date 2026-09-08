@@ -6,20 +6,9 @@
 set -euo pipefail
 
 CURRENT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$CURRENT_DIR/lib.sh"
 MODE="${1:-popup}"
 
-# Read tmux option with fallback
-tmux_get() {
-  local option=$1
-  local default_value=$2
-  local value
-  value=$(tmux show-option -gqv "$option" 2>/dev/null)
-  if [ -z "$value" ]; then
-    echo "$default_value"
-  else
-    echo "$value"
-  fi
-}
 
 # Get theme colors (use "default" if not set)
 THEME_BG=$(tmux_get "@pi_hud_bg" "default")

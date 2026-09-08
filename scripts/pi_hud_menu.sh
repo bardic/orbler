@@ -10,20 +10,9 @@
 set -euo pipefail
 
 CURRENT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$CURRENT_DIR/lib.sh"
 MODE="${1:-menu}"
 
-# Read tmux option with fallback
-tmux_get() {
-  local option=$1
-  local default_value=$2
-  local value
-  value=$(tmux show-option -gqv "$option" 2>/dev/null)
-  if [ -z "$value" ]; then
-    echo "$default_value"
-  else
-    echo "$value"
-  fi
-}
 
 # Get theme colors for menu styling
 MENU_BG=$(tmux_get "@pi_hud_menu_bg" "$(tmux show-option -gqv status-style 2>/dev/null | grep -oP 'bg=#\K[0-9a-fA-F]{6}' || echo "")")
