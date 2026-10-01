@@ -10,27 +10,25 @@
 # Detect if OpenCode is running
 detect() {
   local pids="$1"
-  
+
   while read -r pid; do
     [ -z "$pid" ] && continue
-    
+
     # Check process name/args
-    if [ -r "/proc/$pid/cmdline" ]; then
-      local cmdline
-      cmdline=$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null || true)
-      if echo "$cmdline" | grep -qiE "opencode|open-code"; then
-        return 0
-      fi
+    local cmdline
+    cmdline=$(pid_cmdline "$pid" 2>/dev/null || true)
+    if echo "$cmdline" | grep -qiE "opencode|open-code"; then
+      return 0
     fi
-    
-    # Check environment
-    if [ -r "/proc/$pid/environ" ]; then
-      if tr '\0' '\n' < "/proc/$pid/environ" 2>/dev/null | grep -qE "^OPENCODE.*=|^OPEN_CODE.*="; then
-        return 0
-      fi
+
+    # Check environment (Linux only)
+    local env_str
+    env_str=$(pid_environ_all "$pid" 2>/dev/null || true)
+    if [ -n "$env_str" ] && echo "$env_str" | grep -qE "^OPENCODE.*=|^OPEN_CODE.*="; then
+      return 0
     fi
   done <<< "$pids"
-  
+
   return 1
 }
 
@@ -38,58 +36,56 @@ detect() {
 get_session() {
   local pids="$1"
   local session_file=""
-  
-  # Method 1: Check environment for session file
+
+  # Method 1: Check environment for session file (Linux only)
   while read -r pid; do
     [ -z "$pid" ] && continue
-    if [ -r "/proc/$pid/environ" ]; then
-      local env_str
-      env_str=$(tr '\0' '\n' < "/proc/$pid/environ" 2>/dev/null || true)
-      
-      session_file=$(echo "$env_str" | grep -E "^OPENCODE_SESSION|^OPEN_CODE_SESSION" | cut -d= -f2- | head -n1)
-      if [ -n "$session_file" ] && [ -f "$session_file" ]; then
-        echo "$session_file"
-        return 0
-      fi
+    local env_str
+    env_str=$(pid_environ_all "$pid" 2>/dev/null || true)
+    [ -z "$env_str" ] && continue
+
+    session_file=$(echo "$env_str" | grep -E "^OPENCODE_SESSION|^OPEN_CODE_SESSION" | cut -d= -f2- | head -n1)
+    if [ -n "$session_file" ] && [ -f "$session_file" ]; then
+      echo "$session_file"
+      return 0
     fi
   done <<< "$pids"
-  
+
   # Method 2: Check standard locations
   session_file=$(ls -t "$HOME/.opencode/sessions/"*.jsonl 2>/dev/null | head -n1)
   if [ -n "$session_file" ] && [ -f "$session_file" ]; then
     echo "$session_file"
     return 0
   fi
-  
+
   # Method 3: Check current directory
   while read -r pid; do
     [ -z "$pid" ] && continue
-    if [ -L "/proc/$pid/cwd" ]; then
-      local cwd
-      cwd=$(readlink "/proc/$pid/cwd" 2>/dev/null || true)
-      
-      if [ -d "$cwd/.opencode" ]; then
-        session_file=$(ls -t "$cwd/.opencode/"**"/sessions/"*.jsonl 2>/dev/null | head -n1)
-        if [ -n "$session_file" ] && [ -f "$session_file" ]; then
-          echo "$session_file"
-          return 0
-        fi
+    local cwd
+    cwd=$(pid_cwd "$pid" 2>/dev/null || true)
+    [ -z "$cwd" ] && continue
+
+    if [ -d "$cwd/.opencode" ]; then
+      session_file=$(ls -t "$cwd/.opencode/"**"/sessions/"*.jsonl 2>/dev/null | head -n1)
+      if [ -n "$session_file" ] && [ -f "$session_file" ]; then
+        echo "$session_file"
+        return 0
       fi
     fi
   done <<< "$pids"
-  
+
   return 1
 }
 
 # Parse OpenCode state
 get_state() {
   local session_file="$1"
-  
+
   if [ ! -f "$session_file" ]; then
     echo "none"
     return 0
   fi
-  
+
   # Use jq if available
   if command -v jq >/dev/null 2>&1; then
     _opencode_get_state_jq "$session_file"
@@ -101,22 +97,22 @@ get_state() {
 _opencode_get_state_jq() {
   local session_file="$1"
   local last_msg
-  
+
   last_msg=$(tail -n 50 "$session_file" 2>/dev/null | jq -s '
     [.[] | select(.role != null or .type == "message")] |
     sort_by(.timestamp // .created_at // "") |
     last
   ')
-  
+
   if [ -z "$last_msg" ] || [ "$last_msg" = "null" ]; then
     echo "idle"
     return 0
   fi
-  
+
   local role stop_reason
   role=$(echo "$last_msg" | jq -r '.role // .type // "none"')
   stop_reason=$(echo "$last_msg" | jq -r '.stop_reason // .stopReason // "none"')
-  
+
   case "$role" in
     user)
       echo "thinking"
@@ -152,14 +148,14 @@ _opencode_get_state_jq() {
 _opencode_get_state_grep() {
   local session_file="$1"
   local last_line
-  
+
   last_line=$(tail -n 50 "$session_file" 2>/dev/null | grep -E '"role":|"type":' | tail -n1)
-  
+
   if [ -z "$last_line" ]; then
     echo "idle"
     return 0
   fi
-  
+
   if echo "$last_line" | grep -q '"role":"user"'; then
     echo "thinking"
   elif echo "$last_line" | grep -q '"role":"assistant"'; then

@@ -16,6 +16,27 @@ source "$CURRENT_DIR/lib.sh"
 INTERVAL=$(tmux_get "@pi_state_interval" "2")
 NOTIFY_ENABLED=$(tmux_get "@pi_notify" "1")
 NOTIFY_CMD=$(tmux_get "@pi_notify_cmd" "notify-send")
+NOTIFY_COOLDOWN_FILE="/tmp/orbler-notify-cooldown"
+
+# Rate-limit notification per pane to avoid spam (min 30s between
+# notifications to the same pane).
+notification_allowed() {
+  local pane_id="$1"
+  [ -f "$NOTIFY_COOLDOWN_FILE" ] || { touch "$NOTIFY_COOLDOWN_FILE"; return 0; }
+  local ts
+  ts=$(grep "^${pane_id}:" "$NOTIFY_COOLDOWN_FILE" 2>/dev/null | cut -d: -f2 || echo "0")
+  local now
+  now=$(date +%s 2>/dev/null || echo "0")
+  local diff=$((now - ts))
+  if [ "$diff" -lt 30 ]; then
+    return 1; # within cooldown
+  fi
+  echo "${pane_id}:${now}" >> "$NOTIFY_COOLDOWN_FILE"
+  # Trim file to last 100 entries
+  tail -n 100 "$NOTIFY_COOLDOWN_FILE" > "${NOTIFY_COOLDOWN_FILE}.tmp" 2>/dev/null || true
+  mv "${NOTIFY_COOLDOWN_FILE}.tmp" "$NOTIFY_COOLDOWN_FILE" 2>/dev/null || true
+  return 0
+}
 
 # PID file to prevent multiple watchers
 PID_FILE="/tmp/orbler-watcher.pid"
@@ -53,15 +74,33 @@ send_notification() {
   local window_info
   window_info=$(tmux display-message -p -t "$pane_id" '#{window_name} (#{session_name})' 2>/dev/null || echo "tmux")
 
-  if command -v "$NOTIFY_CMD" >/dev/null 2>&1; then
-    "$NOTIFY_CMD" -a "orbler" "Pi Ready — $window_info" "The agent has finished and is waiting for input." 2>/dev/null || true
-  elif command -v osascript >/dev/null 2>&1; then
-    # macOS fallback
-    osascript -e "display notification \"The agent has finished and is waiting for input.\" with title \"Pi Ready — $window_info\"" 2>/dev/null || true
-  elif [ -n "${TMUX_AGENT_HUD_NOTIFY_HOOK:-}" ]; then
-    # User-defined shell hook
-    eval "$TMUX_AGENT_HUD_NOTIFY_HOOK \"$window_info\"" 2>/dev/null || true
+  local title="Pi Ready — $window_info"
+  local body="The agent has finished and is waiting for input."
+
+  # Prefer NOTIFY_CMD (user-configured, default notify-send)
+  if command -v "${NOTIFY_CMD%% *}" >/dev/null 2>&1; then
+    if "$NOTIFY_CMD" -a "orbler" "$title" "$body" 2>/dev/null; then
+      return 0
+    fi
   fi
+
+  # macOS native fallback
+  if command -v osascript >/dev/null 2>&1; then
+    osascript -e "display notification \"$body\" with title \"$title\"" 2>/dev/null && return 0
+  fi
+
+  # Custom webhook hook
+  if [ -n "${TMUX_AGENT_HUD_NOTIFY_HOOK:-}" ]; then
+    eval "$TMUX_AGENT_HUD_NOTIFY_HOOK \"$window_info\"" 2>/dev/null && return 0
+  fi
+
+  # Email fallback (if mailx is available)
+  if command -v mail >/dev/null 2>&1 && [ -n "${NOTIFY_EMAIL:-}" ]; then
+    echo "$body" | mail -s "$title" "$NOTIFY_EMAIL" 2>/dev/null && return 0
+  fi
+
+  # Last resort: stderr + syslog
+  logger -t orbler "$title — $body" 2>/dev/null || true
 }
 
 # Build orb string from current states and update tmux variable
@@ -83,6 +122,40 @@ update_orbs_tmux() {
       tmux set-option -g "@pi_orbs" "" 2>/dev/null || true
     fi
   fi
+}
+
+# Recolor each window's tab based on the most urgent agent state among its
+# panes, so a window whose agent has completed (idle) or errored stands out
+# in the tab bar even when it isn't the active window.
+update_window_colors() {
+  local windows
+  windows=$(tmux list-windows -a -F '#{window_id}' 2>/dev/null || true)
+  [ -z "$windows" ] && return
+
+  local window_id
+  while read -r window_id; do
+    [ -z "$window_id" ] && continue
+
+    local best="none" best_score=0 pane_id state score
+    while read -r pane_id; do
+      [ -z "$pane_id" ] && continue
+      state=$(grep "^${pane_id}:" "$STATE_FILE" 2>/dev/null | cut -d: -f2- || true)
+      [ -z "$state" ] && state="none"
+      score=$(urgency_score "$state")
+      if [ "$score" -gt "$best_score" ]; then
+        best_score="$score"
+        best="$state"
+      fi
+    done < <(tmux list-panes -t "$window_id" -F '#{pane_id}' 2>/dev/null)
+
+    local bg current_bg
+    bg=$(window_bg_color "$best")
+    current_bg=$(tmux show-options -wqv -t "$window_id" "@pi_window_bg" 2>/dev/null || echo "")
+
+    if [ "$bg" != "$current_bg" ]; then
+      tmux set-option -w -t "$window_id" "@pi_window_bg" "$bg" 2>/dev/null || true
+    fi
+  done <<< "$windows"
 }
 
 # Main monitoring loop
@@ -159,7 +232,10 @@ $pane_id"
         # Detect transition from busy to idle
         if [ "$NOTIFY_ENABLED" = "1" ] || [ "$NOTIFY_ENABLED" = "true" ]; then
           if [ "$state" = "idle" ] && { [ "$prev_state" = "thinking" ] || [ "$prev_state" = "working" ]; }; then
-            send_notification "$pane_id"
+            # Duplicate prevention + cooldown
+            if notification_allowed "$pane_id"; then
+              send_notification "$pane_id"
+            fi
           fi
         fi
 
@@ -180,6 +256,7 @@ ${pane_id}:${state}"
 
     # Update the global tmux orb variable for real-time status bar
     update_orbs_tmux
+    update_window_colors
 
     scan_counter=$((scan_counter + 1))
 

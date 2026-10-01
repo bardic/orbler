@@ -40,17 +40,18 @@ create_fzf_popup() {
   local tmp_script="$tmpdir/run"
   
   echo "$lines" > "$tmp_data"
-  
-  cat > "$tmp_script" <<'ENDSCRIPT'
-#!/bin/bash
-selected=$(fzf --header="HEADER" --height=80% --reverse --no-sort --delimiter="	" --with-nth=2 < "DATA_FILE" 2>/dev/null | cut -f1)
-[ -n "$selected" ] && tmux switch-client -t "$selected"
-rm -rf "TMP_DIR"
-ENDSCRIPT
-  
-  sed -i "s|HEADER|${header}|g" "$tmp_script"
-  sed -i "s|DATA_FILE|${tmp_data}|g" "$tmp_script"
-  sed -i "s|TMP_DIR|${tmpdir}|g" "$tmp_script"
+
+  # Interpolate variables directly instead of writing a placeholder
+  # template and rewriting it with `sed -i` — GNU and BSD sed disagree on
+  # -i's syntax, and the BSD form errors under `set -e`, which silently
+  # killed the popup on macOS instead of opening it.
+  {
+    printf '#!/bin/bash\n'
+    printf 'selected=$(fzf --header=%q --height=80%% --reverse --no-sort --delimiter=%q --with-nth=2 < %q 2>/dev/null | cut -f1)\n' \
+      "$header" $'\t' "$tmp_data"
+    printf '[ -n "$selected" ] && tmux switch-client -t "$selected"\n'
+    printf 'rm -rf %q\n' "$tmpdir"
+  } > "$tmp_script"
   chmod +x "$tmp_script"
   
   # Show popup with or without theme colors

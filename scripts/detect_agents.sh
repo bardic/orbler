@@ -12,43 +12,50 @@ CURRENT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 AGENTS_DIR="$CURRENT_DIR/../agents"
 PANE_ID="${1:-}"
 
+# shellcheck source=./lib.sh
+source "$CURRENT_DIR/lib.sh"
+
 if [ -z "$PANE_ID" ]; then
   exit 0
 fi
 
-# Get all PIDs in the pane's process tree
+# Get all PIDs in the pane's process tree.
+#
+# Takes a single `ps` snapshot of the whole process table and walks it in
+# bash, instead of forking one `pgrep`/`ps` call per descendant — that
+# recursive-fork approach costs O(processes in tree) forks per invocation,
+# which adds up fast since this script runs on every focus change and every
+# watcher poll, for every pane.
 get_pane_pids() {
   local pane_pid
   pane_pid=$(tmux display-message -p -t "$PANE_ID" '#{pane_pid}' 2>/dev/null)
   if [ -z "$pane_pid" ] || [ "$pane_pid" -le 0 ] 2>/dev/null; then
     return
   fi
-  
-  # Use recursive function to get all child PIDs
-  get_all_descendants() {
-    local parent="$1"
-    echo "$parent"
-    
-    # Try pgrep first (works on both Linux and macOS)
-    if command -v pgrep >/dev/null 2>&1; then
-      local children
-      children=$(pgrep -P "$parent" 2>/dev/null || true)
-      while read -r child; do
-        [ -z "$child" ] && continue
-        get_all_descendants "$child"
-      done <<< "$children"
-    else
-      # Fallback to ps (Linux syntax)
-      local children
-      children=$(ps -o pid= --ppid "$parent" 2>/dev/null | grep -v '^$' || true)
-      while read -r child; do
-        [ -z "$child" ] && continue
-        get_all_descendants "$child"
-      done <<< "$children"
-    fi
-  }
-  
-  get_all_descendants "$pane_pid" | sort -u | grep -v '^$'
+
+  # Plain indexed arrays, not associative arrays: macOS's default
+  # `/usr/bin/env bash` is still 3.2 (no `local -A` support) unless the
+  # user has put a newer bash earlier on PATH.
+  local all_pids=() all_ppids=()
+  local pid ppid
+  while read -r pid ppid; do
+    [ -z "$pid" ] && continue
+    all_pids+=("$pid")
+    all_ppids+=("$ppid")
+  done < <(ps -eo pid=,ppid= 2>/dev/null)
+
+  local result=() queue=("$pane_pid")
+  local qi=0 i current
+  while [ "$qi" -lt "${#queue[@]}" ]; do
+    current="${queue[$qi]}"
+    qi=$((qi + 1))
+    result+=("$current")
+    for i in "${!all_pids[@]}"; do
+      [ "${all_ppids[$i]}" = "$current" ] && queue+=("${all_pids[$i]}")
+    done
+  done
+
+  printf '%s\n' "${result[@]}" | sort -un
 }
 
 # Load agent modules and detect
@@ -81,7 +88,11 @@ main() {
         fi
         
         if [ -n "$session" ] && type get_state >/dev/null 2>&1; then
-          state=$(get_state "$session" 2>/dev/null || echo "none")
+          # PANE_ID is passed as an optional 2nd arg — modules that need
+          # to inspect the pane's actual rendered screen (e.g. to catch
+          # background shells with no session-log signal) can use it;
+          # others just ignore it.
+          state=$(get_state "$session" "$PANE_ID" 2>/dev/null || echo "none")
         else
           state="none"
         fi

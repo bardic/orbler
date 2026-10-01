@@ -287,6 +287,73 @@ osascript -e 'display notification "Test" with title "orbler"'
 
 ---
 
+## Performance
+
+`orbler` uses a combination of event-driven hooks and background polling to update agent states.
+
+### How It Works
+
+- **Event Hooks:** The plugin registers `after-select-pane`, `after-select-window`, and `pane-focus-in` hooks to detect pane focus changes.
+- **Polling Interval:** The `@pi_state_interval` option (default 5s) controls how frequently the background watcher updates state.
+- **Background Watcher (`pi_watcher.sh`):** Runs continuously to track state transitions, manage notifications, and aggregate all agent states into the status bar orbs.
+
+### Optimization Tips
+
+| Scenario | Recommendation |
+|----------|---------------|
+| **Many panes (10+) with slow updates** | Use `@pi_state_interval 10` or `15` to reduce overhead |
+| **No agents running** | The plugin detects no agents quickly (empty state file) — overhead is minimal |
+| **Need instant updates** | Use the background watcher (`@pi_orbs`) which updates in real-time |
+| **Per-pane status** | Use `set-g status-interval 5` and `#(~/path/to/scripts/pi_status.sh #{pane_id})` |
+
+### Event-Driven Approach (Future)
+
+The current implementation uses polling via tmux hooks. A future enhancement could use tmux's native event system for more efficient updates, reducing the need for frequent polling when no pane changes occur.
+
+---
+
+## Documentation Reference
+
+### Adding a New Agent (Step-by-Step)
+
+1. **Copy template:** `cp agents/template.sh agents/<agent>.sh`
+2. **Implement `detect()`:** Check process names (`pi`, `claude-code`) or environment variables
+3. **Implement `get_session()`:** Find session files in `~/.<agent>/sessions/`
+4. **Implement `get_state()`:** Read JSONL files — check `.message.role` for `user`/`assistant`, `.message.stopReason` for `toolUse`/`stop`
+5. **Implement `get_name()`:** Return display name (e.g., `myagent`)
+6. **Test:** `bash tests/test_agent_modules.sh` validates interface and state parsing
+
+### Migration Guide (From Manual to Plugin)
+
+**Before (manual):**
+```bash
+# Manually check agent state
+ps aux | grep pi
+ls -la ~/.pi/agent/sessions/
+```
+
+**After (plugin):**
+```tmux
+# Load plugin in ~/.tmux.conf
+run-shell '~/path/to/orbler/orbler.tmux'
+set -g status-right '#{@pi_orbs} | %H:%M'
+```
+
+Then reload with `tmux source-file ~/.tmux.conf`.
+
+### Agent Module Interface (Reference)
+
+| Function | Purpose | Returns |
+|----------|---------|---------|
+| `detect(pids)` | Check if agent is running | `0` = found, `1` = not found |
+| `get_session(pids)` | Find session file | Path to session JSONL |
+| `get_state(session_file)` | Parse current state | `thinking/working/idle/error/none` |
+| `get_name()` | Get display name | String (e.g., `pi`) |
+
+See `docs/AGENTS.md` for the complete agent development guide.
+
+---
+
 ## License
 
 This project is licensed under the **Unlicense** — see the [UNLICENSE](UNLICENSE) file for details.

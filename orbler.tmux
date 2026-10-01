@@ -40,8 +40,8 @@ pi_state_symbol_none_default=""
 pi_state_format_default="#{pi_symbol} #{pi_state}"
 pi_notify_default=1
 pi_notify_cmd_default="notify-send"
-pi_hud_key_default="H"
-pi_hud_attention_key_default="A"
+pi_hud_key_default="a"
+pi_grid_key_default="A"
 pi_hud_mode_default="popup"
 pi_hud_height_default=8
 pi_orbs_max_default="5"
@@ -57,7 +57,7 @@ PI_FORMAT=$(tmux_get "@pi_state_format" "$pi_state_format_default")
 PI_NOTIFY=$(tmux_get "@pi_notify" "$pi_notify_default")
 PI_NOTIFY_CMD=$(tmux_get "@pi_notify_cmd" "$pi_notify_cmd_default")
 PI_HUD_KEY=$(tmux_get "@pi_hud_key" "$pi_hud_key_default")
-PI_HUD_ATTENTION_KEY=$(tmux_get "@pi_hud_attention_key" "$pi_hud_attention_key_default")
+PI_GRID_KEY=$(tmux_get "@pi_grid_key" "$pi_grid_key_default")
 PI_HUD_MODE=$(tmux_get "@pi_hud_mode" "$pi_hud_mode_default")
 PI_HUD_HEIGHT=$(tmux_get "@pi_hud_height" "$pi_hud_height_default")
 PI_ORBS_MAX=$(tmux_get "@pi_orbs_max" "$pi_orbs_max_default")
@@ -73,7 +73,7 @@ tmux set-option -g "@pi_state_format" "$PI_FORMAT"
 tmux set-option -g "@pi_notify" "$PI_NOTIFY"
 tmux set-option -g "@pi_notify_cmd" "$PI_NOTIFY_CMD"
 tmux set-option -g "@pi_hud_key" "$PI_HUD_KEY"
-tmux set-option -g "@pi_hud_attention_key" "$PI_HUD_ATTENTION_KEY"
+tmux set-option -g "@pi_grid_key" "$PI_GRID_KEY"
 tmux set-option -g "@pi_hud_mode" "$PI_HUD_MODE"
 tmux set-option -g "@pi_hud_height" "$PI_HUD_HEIGHT"
 tmux set-option -g "@pi_orbs_max" "$PI_ORBS_MAX"
@@ -88,11 +88,11 @@ tmux set-hook -g after-select-window "run-shell '$CURRENT_DIR/scripts/pi_poll.sh
 tmux set-hook -g pane-focus-in "run-shell '$CURRENT_DIR/scripts/pi_poll.sh #{pane_id}'"
 
 # --- Keybindings ---
-# prefix + H: open the full HUD (all agents)
+# prefix + a: open the full HUD (all agents)
 tmux bind-key "$PI_HUD_KEY" run-shell "$CURRENT_DIR/scripts/pi_hud_popup.sh $PI_HUD_MODE"
 
-# prefix + A: open attention-only HUD (agents needing input)
-tmux bind-key "$PI_HUD_ATTENTION_KEY" run-shell "$CURRENT_DIR/scripts/pi_hud_popup.sh attention"
+# prefix + A: open a live grid popup tiling every agent pane at once
+tmux bind-key "$PI_GRID_KEY" run-shell "$CURRENT_DIR/scripts/pi_grid_popup.sh"
 
 # --- Start background watcher for notifications ---
 # The watcher runs continuously and sends desktop notifications when

@@ -22,22 +22,42 @@ tmux_get() {
 # Get emoji symbol for agent state
 get_symbol() {
   case "$1" in
-    thinking) echo "🔴" ;;
-    working)  echo "🟡" ;;
-    idle)     echo "🟢" ;;
-    error)    echo "⚠️" ;;
-    *)        echo "⚪" ;;
+    thinking)   echo "🔴" ;;
+    working)    echo "🟡" ;;
+    background) echo "🔵" ;;
+    idle)       echo "🟢" ;;
+    error)      echo "⚠️" ;;
+    *)          echo "⚪" ;;
   esac
 }
 
-# Get urgency score for sorting (higher = more urgent)
+# Get urgency score for sorting (higher = more urgent).
+# background = the visible turn ended, but a background shell the agent
+# started is still running (not caught by session-log state alone) — less
+# urgent than idle (which is genuinely waiting on you), more than working.
 urgency_score() {
   case "$1" in
-    error)    echo 4 ;;
-    idle)     echo 3 ;;
-    working)  echo 2 ;;
-    thinking) echo 1 ;;
-    *)        echo 0 ;;
+    error)      echo 5 ;;
+    idle)       echo 4 ;;
+    background) echo 3 ;;
+    working)    echo 2 ;;
+    thinking)   echo 1 ;;
+    *)          echo 0 ;;
+  esac
+}
+
+# Get a gruvbox-accent background color for a window tab, based on the
+# most urgent agent state among its panes. idle = agent finished and is
+# waiting on you ("completed"); error = needs attention even more;
+# background = turn ended but a background shell is still running.
+# Anything still busy (working/thinking) or with no agent keeps the
+# theme's normal inactive-tab color.
+window_bg_color() {
+  case "$1" in
+    error)      echo "#fb4934" ;;
+    idle)       echo "#fabd2f" ;;
+    background) echo "#83a598" ;;
+    *)          echo "#504945" ;;
   esac
 }
 
@@ -58,5 +78,57 @@ format_duration() {
 compact_path() {
   local path="$1"
   local max_length="${2:-30}"
-  echo "$path" | sed "s|^$HOME|~|" | cut -c1-"$max_length"
+  echo "${path/#$HOME/\~}" | cut -c1-"$max_length"
+}
+
+# --- Portable process introspection (Linux /proc, macOS ps/lsof fallback) ---
+
+# Full command line for a pid, space-joined
+pid_cmdline() {
+  local pid="$1"
+  if [ -r "/proc/$pid/cmdline" ]; then
+    tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null
+  else
+    ps -o command= -p "$pid" 2>/dev/null
+  fi
+}
+
+# First argv token (argv[0]) for a pid
+pid_argv0() {
+  local pid="$1"
+  if [ -r "/proc/$pid/cmdline" ]; then
+    tr '\0' '\n' < "/proc/$pid/cmdline" 2>/dev/null | head -n1
+  else
+    ps -o comm= -p "$pid" 2>/dev/null
+  fi
+}
+
+# Value of an environment variable for a pid.
+# Linux only — macOS does not reliably expose another process's environ
+# without elevated privileges, so this returns empty (callers must treat
+# that as "unknown", not "unset").
+pid_env_var() {
+  local pid="$1" name="$2"
+  [ -r "/proc/$pid/environ" ] || return 1
+  tr '\0' '\n' < "/proc/$pid/environ" 2>/dev/null | grep "^${name}=" | cut -d= -f2- | head -n1
+}
+
+# Full environment (one VAR=value per line) for a pid, Linux only.
+# Empty output on macOS — callers should treat that as "unknown", not "unset".
+pid_environ_all() {
+  local pid="$1"
+  [ -r "/proc/$pid/environ" ] || return 1
+  tr '\0' '\n' < "/proc/$pid/environ" 2>/dev/null
+}
+
+# Current working directory for a pid
+pid_cwd() {
+  local pid="$1"
+  if [ -L "/proc/$pid/cwd" ]; then
+    readlink "/proc/$pid/cwd" 2>/dev/null
+    return
+  fi
+  local line
+  line=$(lsof -a -p "$pid" -d cwd -Fn 2>/dev/null | grep '^n')
+  echo "${line#n}"
 }

@@ -25,19 +25,25 @@ cached_orbs() {
   [ ! -f "$state_file" ] || [ ! -s "$state_file" ] && return 1
   
   local orbs="" count=0
-  
-  while IFS=':' read -r pane_id state; do
+
+  # Rank by urgency (error > idle > working > thinking), matching the
+  # ordering accurate_orbs and pi_hud.sh use — sorting the raw "state"
+  # string alphabetically would put them in the wrong order.
+  while IFS=$'\t' read -r _ pane_id state; do
     [ -z "$pane_id" ] && continue
-    
+
     # Verify pane still exists
     tmux list-panes -a -F '#{pane_id}' 2>/dev/null | grep -q "^${pane_id}$" || continue
-    
-    if [ "$state" != "none" ]; then
-      orbs="${orbs}$(get_symbol "$state")"
-      count=$((count + 1))
-      [ "$count" -ge "$MAX" ] && break
-    fi
-  done < <(grep -v ':none$' "$state_file" 2>/dev/null | sort -t: -k2 -r 2>/dev/null || true)
+
+    orbs="${orbs}$(get_symbol "$state")"
+    count=$((count + 1))
+    [ "$count" -ge "$MAX" ] && break
+  done < <(
+    while IFS=':' read -r pane_id state; do
+      [ -z "$pane_id" ] && continue
+      printf '%s\t%s\t%s\n' "$(urgency_score "$state")" "$pane_id" "$state"
+    done < <(grep -v ':none$' "$state_file" 2>/dev/null) | sort -t $'\t' -k1,1nr
+  )
   
   # Add "+" if more agents than displayed
   local total
