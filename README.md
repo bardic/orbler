@@ -2,13 +2,13 @@
 
 A tmux plugin that shows coding agent state (pi, Claude Code, OpenCode) in your status bar — **thinking**, **working**, **idle**, or **error** — at a glance.
 
-TPM package name: **`openbracket/orbler`**
+TPM plugin (GitLab — use full URL): **`git@gitlab.com:openbracket/orbler.git`**
 
 ## Setup
 
 ```tmux
-# ~/.tmux.conf — TPM installs as `openbracket/orbler`:
-set -g @plugin 'openbracket/orbler'
+# ~/.tmux.conf — GitLab plugin, use full URL:
+set -g @plugin 'git@gitlab.com:openbracket/orbler.git'
 ```
 
 Then: `tmux source-file ~/.tmux.conf` → press `prefix + I` to install.
