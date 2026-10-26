@@ -37,7 +37,7 @@ fi
 echo "✅ orbler installed successfully!"
 echo ""
 echo "Next steps:"
-echo "1. Add to ~/.tmux.conf: set -g @plugin 'tj/orbler'"
+echo "1. Add to ~/.tmux.conf: set -g @plugin 'openbracket/orbler'"
 echo "2. Reload: tmux source-file ~/.tmux.conf"
 echo "3. Install: prefix + I"
 echo ""
