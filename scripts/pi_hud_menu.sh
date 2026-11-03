@@ -89,31 +89,31 @@ open_menu() {
     return 0
   fi
   
-  local menu_style
+  local menu_style highlight_style
   menu_style=$(build_menu_style)
-  
-  local highlight_style
   highlight_style=$(build_menu_highlight)
-  
-  # Build tmux display-menu command
-  local menu_cmd="tmux display-menu -T \"$title\""
-  
-  # Add styling if available
-  [ "$menu_style" != "default" ] && menu_cmd="$menu_cmd -S \"$menu_style\""
-  [ "$highlight_style" != "default" ] && menu_cmd="$menu_cmd -s \"$highlight_style\""
-  
-  # Add menu items
+
+  # tmux display-menu takes one triple per item: name key command.
+  # Build argv as an array with label as the FIRST element of each
+  # triple — the previous code appended `"" '' { action } "label"`,
+  # which shifted every label onto the NEXT item's slot, so selecting
+  # a row ran a different pane's action. An argv array also removes the
+  # eval-quoting/injection hazard entirely.
+  local args=(-T "$title")
+  [ "$menu_style" != "default" ] && args+=(-S "$menu_style")
+  [ "$highlight_style" != "default" ] && args+=(-s "$highlight_style")
+
+  local label action
   while IFS=$'\t' read -r label action; do
     [ -z "$label" ] && continue
-    # Escape special characters in label
-    label=$(echo "$label" | sed "s/'/''/g")
-    menu_cmd="$menu_cmd \"\" '' { $action } \"$label\""
+    # Action comes from pi_hud.sh menu format: "switch-client -t <target>"
+    args+=("$label" "" "$action")
   done <<< "$items"
-  
-  # Add cancel option
-  menu_cmd="$menu_cmd '' '' { } \"Cancel\""
-  
-  eval "$menu_cmd"
+
+  # Trailing cancel item
+  args+=("Cancel" "" "")
+
+  tmux display-menu "${args[@]}"
 }
 
 case "$MODE" in

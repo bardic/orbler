@@ -14,19 +14,20 @@ detect() {
   while read -r pid; do
     [ -z "$pid" ] && continue
 
-    # Check process name/args
-    local cmdline
-    cmdline=$(pid_cmdline "$pid" 2>/dev/null || true)
-    if echo "$cmdline" | grep -qiE "opencode|open-code"; then
-      return 0
-    fi
+    # Match the executable name (argv[0] basename), not the full
+    # cmdline — a substring grep over the whole command line matches
+    # any command that merely mentions "opencode" (paths, greps,
+    # editors), producing phantom agents.
+    local argv0
+    argv0=$(pid_argv0 "$pid" 2>/dev/null || true)
+    case "${argv0##*/}" in
+      opencode|open-code) return 0 ;;
+    esac
 
     # Check environment (Linux only)
-    local env_str
-    env_str=$(pid_environ_all "$pid" 2>/dev/null || true)
-    if [ -n "$env_str" ] && echo "$env_str" | grep -qE "^OPENCODE.*=|^OPEN_CODE.*="; then
-      return 0
-    fi
+    local env_flag
+    env_flag=$(pid_env_var "$pid" "OPENCODE_ENTRYPOINT" 2>/dev/null || true)
+    [ "$env_flag" = "cli" ] && return 0
   done <<< "$pids"
 
   return 1
@@ -40,11 +41,12 @@ get_session() {
   # Method 1: Check environment for session file (Linux only)
   while read -r pid; do
     [ -z "$pid" ] && continue
-    local env_str
-    env_str=$(pid_environ_all "$pid" 2>/dev/null || true)
-    [ -z "$env_str" ] && continue
-
-    session_file=$(echo "$env_str" | grep -E "^OPENCODE_SESSION|^OPEN_CODE_SESSION" | cut -d= -f2- | head -n1)
+    session_file=$(pid_env_var "$pid" "OPENCODE_SESSION_FILE" 2>/dev/null || true)
+    if [ -n "$session_file" ] && [ -f "$session_file" ]; then
+      echo "$session_file"
+      return 0
+    fi
+    session_file=$(pid_env_var "$pid" "OPEN_CODE_SESSION" 2>/dev/null || true)
     if [ -n "$session_file" ] && [ -f "$session_file" ]; then
       echo "$session_file"
       return 0

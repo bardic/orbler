@@ -14,5 +14,5 @@
 ## Test
 
 ```bash
-scripts/detect_agents.sh %0
+tests/test_agent_modules.sh
 ```

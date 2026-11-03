@@ -95,30 +95,34 @@ get_state() {
 
 _get_state_jq() {
   local session_file="$1"
-  local last_entries
 
-  last_entries=$(tail -n 50 "$session_file" 2>/dev/null | jq -s '
+  # One jq invocation extracting type/role/stopReason in a single pass
+  # — the previous version forked jq 4 times (tail|jq -s, then three
+  # echo|jq reads of the same object), which dominated per-pane scan cost
+  # on the prefix+a hot path.
+  local fields
+  fields=$(tail -n 50 "$session_file" 2>/dev/null | jq -rs '
     [ .[] | select(type == "object") ]
     | sort_by(.timestamp // "")
     | last
+    | [ .type // "none", .message.role // "none", .message.stopReason // "none" ]
+    | @tsv
   ')
 
-  if [ -z "$last_entries" ] || [ "$last_entries" = "null" ]; then
+  if [ -z "$fields" ]; then
     echo "idle"
     return 0
   fi
 
   local entry_type role stop_reason
-  entry_type=$(echo "$last_entries" | jq -r '.type // "none"')
+  IFS=$'\t' read -r entry_type role stop_reason <<< "$fields"
 
   case "$entry_type" in
     session) echo "idle" ;;
     message)
-      role=$(echo "$last_entries" | jq -r '.message.role // "none"')
       case "$role" in
         user) echo "thinking" ;;
         assistant)
-          stop_reason=$(echo "$last_entries" | jq -r '.message.stopReason // "none"')
           case "$stop_reason" in
             toolUse) echo "working" ;;
             stop|length) echo "idle" ;;

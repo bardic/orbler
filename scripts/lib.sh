@@ -110,7 +110,9 @@ pid_argv0() {
 pid_env_var() {
   local pid="$1" name="$2"
   [ -r "/proc/$pid/environ" ] || return 1
-  tr '\0' '\n' < "/proc/$pid/environ" 2>/dev/null | grep "^${name}=" | cut -d= -f2- | head -n1
+  # -F: the name is data, not a regex — a name containing regex metachars
+  # would otherwise misbehave or match unintended variables.
+  tr '\0' '\n' < "/proc/$pid/environ" 2>/dev/null | grep -F "${name}=" | cut -d= -f2- | head -n1
 }
 
 # Full environment (one VAR=value per line) for a pid, Linux only.

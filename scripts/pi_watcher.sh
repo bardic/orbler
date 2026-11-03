@@ -160,9 +160,11 @@ update_window_colors() {
 
 # Main monitoring loop
 main_loop() {
-  # Full scan every N cycles to discover new panes
+  # Full scan every N cycles to discover new panes. Kept small: a new
+  # agent pane is otherwise invisible for up to N x INTERVAL seconds
+  # after it's created.
   local scan_counter=0
-  local full_scan_interval=5
+  local full_scan_interval=2
 
   local watched_panes=""
 
@@ -194,14 +196,22 @@ main_loop() {
     # Build list of panes to check this cycle
     local check_panes=""
 
+    # Capture the full pane list ONCE per cycle — checking pane existence
+    # used to fork `tmux list-panes -a | grep -q` per pane per cycle
+    # (O(panes) forks every 2-5s for all of tmux lifetime).
+    local all_panes
+    all_panes=$(get_all_panes)
+
     if [ -z "$watched_panes" ] || [ "$scan_counter" -ge "$full_scan_interval" ]; then
       # Full scan: check all panes
-      check_panes=$(get_all_panes)
+      check_panes="$all_panes"
       watched_panes=""
       scan_counter=0
     else
-      # Partial scan: only check previously known panes
-      check_panes="$watched_panes"
+      # Partial scan: only check previously known panes, filtered to
+      # those still present in this cycle's snapshot (no per-pane
+      # tmux/grep forks)
+      check_panes=$(comm -12 <(echo "$watched_panes" | sort -u) <(echo "$all_panes" | sort -u) 2>/dev/null || echo "$watched_panes")
     fi
 
     local new_watched_panes=""
@@ -210,10 +220,9 @@ main_loop() {
     while read -r pane_id; do
       [ -z "$pane_id" ] && continue
 
-      # Check if pane still exists
-      if ! tmux list-panes -a -F '#{pane_id}' 2>/dev/null | grep -q "^${pane_id}$"; then
-        continue
-      fi
+      # Pane existence is already covered by the check_panes set built
+      # from this cycle's single `tmux list-panes -a` snapshot — no
+      # per-pane fork needed.
 
       local state
       state=$("$CURRENT_DIR/pi_state.sh" "$pane_id" 2>/dev/null || echo "none")

@@ -26,14 +26,19 @@ cached_orbs() {
   
   local orbs="" count=0
 
+  # Capture the live pane list once — the old loop forked
+  # `tmux list-panes -a | grep -q` per cached pane per render.
+  local live_panes
+  live_panes=$(tmux list-panes -a -F '#{pane_id}' 2>/dev/null)
+
   # Rank by urgency (error > idle > working > thinking), matching the
   # ordering accurate_orbs and pi_hud.sh use — sorting the raw "state"
   # string alphabetically would put them in the wrong order.
   while IFS=$'\t' read -r _ pane_id state; do
     [ -z "$pane_id" ] && continue
 
-    # Verify pane still exists
-    tmux list-panes -a -F '#{pane_id}' 2>/dev/null | grep -q "^${pane_id}$" || continue
+    # Verify pane still exists (grep -F against the single snapshot)
+    echo "$live_panes" | grep -qxF "$pane_id" || continue
 
     orbs="${orbs}$(get_symbol "$state")"
     count=$((count + 1))

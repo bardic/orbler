@@ -14,19 +14,21 @@ detect() {
   while read -r pid; do
     [ -z "$pid" ] && continue
 
-    # Check process name/args for claude-code
-    local cmdline
-    cmdline=$(pid_cmdline "$pid" 2>/dev/null || true)
-    if echo "$cmdline" | grep -qiE "claude(-code)?|claude"; then
-      return 0
-    fi
+    # Match the executable name (argv[0] basename), not the full
+    # cmdline: a substring grep over the whole command line matches any
+    # command that merely *mentions* "claude" (cat-ing a path, grepping
+    # logs, a directory named claude-code), producing phantom agents
+    # attributed to whatever Claude session happens to be newest.
+    local argv0
+    argv0=$(pid_argv0 "$pid" 2>/dev/null || true)
+    case "${argv0##*/}" in
+      claude|claude-code) return 0 ;;
+    esac
 
-    # Check environment for CLAUDE_CODE or similar (Linux only)
+    # Check environment for Claude Code's entrypoint marker (Linux only)
     local env_str
-    env_str=$(pid_environ_all "$pid" 2>/dev/null || true)
-    if [ -n "$env_str" ] && echo "$env_str" | grep -qE "^CLAUDE.*=|^ANTHROPIC.*="; then
-      return 0
-    fi
+    env_str=$(pid_env_var "$pid" "CLAUDE_CODE_ENTRYPOINT" 2>/dev/null || true)
+    [ "$env_str" = "cli" ] && return 0
   done <<< "$pids"
 
   return 1
@@ -37,21 +39,21 @@ get_session() {
   local pids="$1"
   local session_file=""
 
-  # Method 1: Check for CLAUDE_PROJECT or CLAUDE_SESSION in environment (Linux only)
+  # Method 1: Check for CLAUDE_SESSION_FILE / CLAUDE_PROJECT in the
+  # environment (Linux only) — one target var read per pid instead of
+  # dumping and grepping the whole environ.
   while read -r pid; do
     [ -z "$pid" ] && continue
-    local env_str
-    env_str=$(pid_environ_all "$pid" 2>/dev/null || true)
-    [ -z "$env_str" ] && continue
 
-    session_file=$(echo "$env_str" | grep "^CLAUDE_SESSION_FILE=" | cut -d= -f2- | head -n1)
+    local session_file
+    session_file=$(pid_env_var "$pid" "CLAUDE_SESSION_FILE" 2>/dev/null || true)
     if [ -n "$session_file" ] && [ -f "$session_file" ]; then
       echo "$session_file"
       return 0
     fi
 
     local project_id
-    project_id=$(echo "$env_str" | grep "^CLAUDE_PROJECT=" | cut -d= -f2- | head -n1)
+    project_id=$(pid_env_var "$pid" "CLAUDE_PROJECT" 2>/dev/null || true)
     if [ -n "$project_id" ]; then
       session_file=$(ls -t "$HOME/.claude/projects/$project_id/sessions/"*.jsonl 2>/dev/null | head -n1)
       if [ -n "$session_file" ] && [ -f "$session_file" ]; then
@@ -146,10 +148,19 @@ _claude_get_state_jq() {
   # "attachment"/"file-history-snapshot"/"permission-mode"/etc. for
   # bookkeeping entries interleaved in the log, which must be skipped or
   # the "last line" is often a bookkeeping entry, not the real last turn.
-  last_msg=$(tail -n 50 "$session_file" 2>/dev/null | jq -s '
-    [.[] | select(.type == "user" or .type == "assistant")] |
-    sort_by(.timestamp // "") |
-    last
+  #
+  # One jq pass extracting role / has-tool_use / stop_reason in a single
+  # pass instead of forking jq 3 times over the same object.
+  last_msg=$(tail -n 50 "$session_file" 2>/dev/null | jq -rs '
+    [.[] | select(.type == "user" or .type == "assistant")]
+    | sort_by(.timestamp // "")
+    | last
+    | [
+        (.message.role // .type // "none"),
+        ([(.message.content[]? | select(.type == "tool_use"))] | length),
+        (.message.stop_reason // "none")
+      ]
+    | @tsv
   ')
 
   if [ -z "$last_msg" ] || [ "$last_msg" = "null" ]; then
@@ -157,8 +168,8 @@ _claude_get_state_jq() {
     return 0
   fi
 
-  local role
-  role=$(echo "$last_msg" | jq -r '.message.role // .type // "none"')
+  local role has_tool_calls stop_reason
+  IFS=$'\t' read -r role has_tool_calls stop_reason <<< "$last_msg"
 
   case "$role" in
     user)
@@ -166,16 +177,11 @@ _claude_get_state_jq() {
       ;;
     assistant)
       # A pending tool_use content block means a tool is currently running
-      local has_tool_calls
-      has_tool_calls=$(echo "$last_msg" | jq -r '[.message.content[]? | select(.type == "tool_use")] | length')
-
-      if [ "$has_tool_calls" -gt 0 ] 2>/dev/null; then
+      if [ "${has_tool_calls:-0}" -gt 0 ] 2>/dev/null; then
         echo "working"
         return 0
       fi
 
-      local stop_reason
-      stop_reason=$(echo "$last_msg" | jq -r '.message.stop_reason // "none"')
       case "$stop_reason" in
         tool_use) echo "working" ;;
         refusal) echo "error" ;;
