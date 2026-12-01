@@ -3,6 +3,10 @@
 # TPM install hook for orbler
 # Runs automatically after plugin installation
 #
+# Also wires the omp state hook (probe-and-gate): only when omp is actually
+# installed, and only into omp's own agent dir. Everything written is
+# recorded in ~/.orbler/manifest.json for reversal via bin/uninstall.
+#
 
 set -euo pipefail
 
@@ -34,6 +38,52 @@ if [ ${#missing_deps[@]} -gt 0 ]; then
   echo "   Install with: sudo apt install ${missing_deps[*]}"
 fi
 
+# ── omp state hook (probe-and-gate) ──────────────────────────────
+# orbler never writes into another agent's config uninvited: the hook is
+# wired only when omp is present on this machine. Hook code is defensive
+# (never throws) and removable via bin/uninstall.
+omp_agent_dir="${OMP_AGENT_DIR:-$HOME/.omp/agent}"
+if command -v omp >/dev/null 2>&1; then
+  echo "→ omp detected — wiring state hook into $omp_agent_dir"
+  mkdir -p "$omp_agent_dir/hooks/pre" "$omp_agent_dir/state"
+
+  # Single-file hook (the pure reducer lives inside omp-state.ts — omp's
+  # loader requires every discovered pre hook to export a factory).
+  # Drop any split-out reducer from an earlier install.
+  rm -f "$omp_agent_dir/hooks/pre/omp-state-machine.ts"
+  src="$PLUGIN_DIR/hooks/omp-state.ts"
+  dst="$omp_agent_dir/hooks/pre/omp-state.ts"
+  if [ -f "$dst" ] && cmp -s "$src" "$dst"; then
+    echo "  hooks/pre/omp-state.ts already current"
+  else
+    cp "$src" "$dst"
+    echo "  wrote hooks/pre/omp-state.ts"
+  fi
+
+  # Record exactly what was written, for reversal.
+  manifest_dir="${ORBLER_STATE_DIR:-$HOME/.orbler}"
+  mkdir -p "$manifest_dir"
+  manifest="$manifest_dir/manifest.json"
+  {
+    printf '{\n'
+    printf '  "plugin": "orbler",\n'
+    printf '  "installed": [\n'
+    printf '    {\n'
+    printf '      "agent": "omp",\n'
+    printf '      "files": [\n'
+    printf '        "%s"\n' "$omp_agent_dir/hooks/pre/omp-state.ts"
+    printf '      ],\n'
+    printf '      "stateDir": "%s",\n' "$omp_agent_dir/state"
+    printf '      "at": "%s"\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    printf '    }\n'
+    printf '  ]\n'
+    printf '}\n'
+  } > "$manifest"
+  echo "  recorded in $manifest"
+else
+  echo "ℹ️  omp not detected — state hook not wired (no config touched)"
+fi
+
 echo "✅ orbler installed successfully!"
 echo ""
 echo "Next steps:"
@@ -41,4 +91,5 @@ echo "1. Add to ~/.tmux.conf: set -g @plugin 'openbracket/orbler'"
 echo "2. Reload: tmux source-file ~/.tmux.conf"
 echo "3. Install: prefix + I"
 echo ""
-echo "Supported agents: pi, Claude Code, OpenCode (auto-detected)"
+echo "Supported agents: pi, Claude Code, OpenCode, omp (auto-detected; omp gets a state hook when present)"
+echo "Uninstall omp hook: bin/uninstall"

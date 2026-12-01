@@ -134,3 +134,17 @@ pid_cwd() {
   line=$(lsof -a -p "$pid" -d cwd -Fn 2>/dev/null | grep '^n')
   echo "${line#n}"
 }
+
+# Parent pid for a pid (Linux /proc/stat, macOS ps fallback). Used to walk
+# an agent's process chain to its root (e.g. omp subagent processes).
+pid_ppid() {
+  local pid="$1"
+  if [ -r "/proc/$pid/stat" ]; then
+    # Format: pid (comm) state ppid … — comm may contain spaces/parens, so
+    # find the token that closes the parens and take the field two after it.
+    awk '{ for (i = 1; i <= NF; i++) if ($i ~ /\)$/) { print $(i + 2); exit } }' \
+      "/proc/$pid/stat" 2>/dev/null
+  else
+    ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' '
+  fi
+}

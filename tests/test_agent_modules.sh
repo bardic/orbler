@@ -13,10 +13,20 @@ CURRENT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(cd "$CURRENT_DIR/.." && pwd)"
 AGENTS_DIR="$PROJECT_DIR/agents"
 TMP_SESSIONS_DIR="$PROJECT_DIR/tests/tmp_sessions"
+TMP_OMP_DIR="$PROJECT_DIR/tests/tmp_omp"
+
+# Modules receive the same environment detect_agents.sh provides: lib.sh
+# must be loaded first (pid_cmdline/pid_ppid/tmux_get etc. live there).
+# shellcheck source=./scripts/lib.sh
+# shellcheck disable=SC1091
+source "$PROJECT_DIR/scripts/lib.sh"
 VERBOSE=0
 TOTAL=0
 PASSED=0
 FAILED=0
+
+# Live omp-shaped process for liveness-guard tests (argv0 forced to "omp")
+ALIVE_OMP_PID=""
 
 # ── Helpers ──────────────────────────────────────────────────────
 
@@ -72,10 +82,90 @@ setup_fixtures() {
   fixtures_pi_working  > "$TMP_SESSIONS_DIR/pi_working.jsonl"
   fixtures_pi_thinking > "$TMP_SESSIONS_DIR/pi_thinking.jsonl"
   fixtures_pi_error    > "$TMP_SESSIONS_DIR/pi_error.jsonl"
+
+  setup_omp_fixtures
+}
+
+# ── omp fixtures ─────────────────────────────────────────────────
+# The real omp binary runs as `bun /path/to/omp`; fixtures mimic the
+# sidecar schema written by hooks/omp-state.ts.
+
+# Spawn a process shaped like the omp binary: argv0 forced to "omp".
+# Double-fork + reparent so the fixture's ancestor chain never contains a
+# real omp process (the test runner may itself run inside one — the module's
+# root-pid collapse would otherwise climb out of the fixture to it).
+# Returns 1 if exec -a is unavailable (live-pid tests then skip).
+spawn_omp_shaped() {
+  local marker argv0
+  marker=$(mktemp "${TMPDIR:-/tmp}/omp_shaped.XXXXXX")
+
+  # Grandchild: exec -a omp sleep, then the intermediate shell exits, so the
+  # sleep is reparented (to init / the nearest subreaper) and the walk stops
+  # at it.
+  bash -c 'exec -a omp sleep 300 & echo "$!" > "$1"' _ "$marker" &
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    if [ -s "$marker" ]; then
+      break
+    fi
+    sleep 0.05 2>/dev/null || true
+  done
+  ALIVE_OMP_PID=$(cat "$marker" 2>/dev/null || true)
+  rm -f "$marker"
+
+  if [ -z "$ALIVE_OMP_PID" ]; then
+    return 1
+  fi
+  argv0=$(tr '\0' '\n' < "/proc/$ALIVE_OMP_PID/cmdline" 2>/dev/null | head -n1 || true)
+  if [ "$argv0" != "omp" ]; then
+    kill "$ALIVE_OMP_PID" 2>/dev/null || true
+    ALIVE_OMP_PID=""
+    return 1
+  fi
+  return 0
+}
+
+fixtures_omp_sidecar() {
+  local file="$1" state="$2" pid="$3" active="$4" ts="$5"
+  cat > "$file" <<EOF
+{
+  "version": 1,
+  "state": "$state",
+  "timestamp": $ts,
+  "sessionId": "s-$2",
+  "pid": $pid,
+  "cwd": "/tmp",
+  "active": $active,
+  "blocked": false,
+  "blockedBy": null
+}
+EOF
+}
+
+setup_omp_fixtures() {
+  mkdir -p "$TMP_OMP_DIR/state"
+  local now
+  now=$(date +%s)
+
+  if spawn_omp_shaped; then
+    fixtures_omp_sidecar "$TMP_OMP_DIR/state/omp-thinking.json" thinking "$ALIVE_OMP_PID" true $((now - 60))
+    fixtures_omp_sidecar "$TMP_OMP_DIR/state/omp-working.json" working "$ALIVE_OMP_PID" true $((now - 30))
+    fixtures_omp_sidecar "$TMP_OMP_DIR/state/omp-idle.json" idle "$ALIVE_OMP_PID" true $((now - 120))
+    # resolution pair: newer-but-inactive must lose to older-but-active
+    fixtures_omp_sidecar "$TMP_OMP_DIR/state/omp-pair_inactive.json" working "$ALIVE_OMP_PID" false $((now + 1000))
+    fixtures_omp_sidecar "$TMP_OMP_DIR/state/omp-pair_active.json" working "$ALIVE_OMP_PID" true $((now - 10))
+  fi
+  # dead writer → crash guard; unallocatable pid
+  fixtures_omp_sidecar "$TMP_OMP_DIR/state/omp-dead.json" working 999999999 true "$now"
+  # alive pid that is NOT omp (this test runner) → pid-reuse guard
+  fixtures_omp_sidecar "$TMP_OMP_DIR/state/omp-reuse.json" idle "$$" true "$now"
 }
 
 teardown_fixtures() {
-  rm -rf "$TMP_SESSIONS_DIR"
+  if [ -n "$ALIVE_OMP_PID" ]; then
+    kill "$ALIVE_OMP_PID" 2>/dev/null || true
+    ALIVE_OMP_PID=""
+  fi
+  rm -rf "$TMP_SESSIONS_DIR" "$TMP_OMP_DIR"
 }
 
 # ── Test Cases ───────────────────────────────────────────────────
@@ -165,6 +255,120 @@ test_pi_state_parsing() {
   fi
 }
 
+# ── omp tests ────────────────────────────────────────────────────
+
+test_omp_detect() {
+  [ -z "$ALIVE_OMP_PID" ] && return 0
+
+  TOTAL=$((TOTAL + 1))
+  if detect "$ALIVE_OMP_PID" >/dev/null 2>&1; then
+    pass "omp:detect finds omp-shaped pid"
+  else
+    fail "omp:detect missed omp-shaped pid"
+  fi
+
+  TOTAL=$((TOTAL + 1))
+  if detect "$$" >/dev/null 2>&1; then
+    fail "omp:detect false positive on non-omp pid"
+  else
+    pass "omp:detect rejects non-omp pid"
+  fi
+}
+
+test_omp_state_parsing() {
+  OMP_AGENT_DIR="$TMP_OMP_DIR"
+
+  # Live-writer path (needs the omp-shaped process)
+  if [ -z "$ALIVE_OMP_PID" ]; then
+    echo "    note: omp-shaped process unavailable — live-pid parse tests skipped"
+  else
+    local state
+    state=$(get_state "$TMP_OMP_DIR/state/omp-thinking.json" 2>/dev/null)
+    TOTAL=$((TOTAL + 1))
+    if [ "$state" = "thinking" ]; then
+      pass "omp:get_state(thinking) -> thinking"
+    else
+      fail "omp:get_state(thinking) expected 'thinking', got '$state'"
+    fi
+
+    state=$(get_state "$TMP_OMP_DIR/state/omp-working.json" 2>/dev/null)
+    TOTAL=$((TOTAL + 1))
+    if [ "$state" = "working" ]; then
+      pass "omp:get_state(working) -> working"
+    else
+      fail "omp:get_state(working) expected 'working', got '$state'"
+    fi
+
+    state=$(get_state "$TMP_OMP_DIR/state/omp-idle.json" 2>/dev/null)
+    TOTAL=$((TOTAL + 1))
+    if [ "$state" = "idle" ]; then
+      pass "omp:get_state(idle) -> idle"
+    else
+      fail "omp:get_state(idle) expected 'idle', got '$state'"
+    fi
+  fi
+
+  # Crash guard: dead writer pid → none (ghost-orb protection)
+  state=$(get_state "$TMP_OMP_DIR/state/omp-dead.json" 2>/dev/null)
+  TOTAL=$((TOTAL + 1))
+  if [ "$state" = "none" ]; then
+    pass "omp:get_state(dead pid) -> none"
+  else
+    fail "omp:get_state(dead pid) expected 'none', got '$state'"
+  fi
+
+  # Pid-reuse guard: alive pid that is not omp → none
+  state=$(get_state "$TMP_OMP_DIR/state/omp-reuse.json" 2>/dev/null)
+  TOTAL=$((TOTAL + 1))
+  if [ "$state" = "none" ]; then
+    pass "omp:get_state(reused pid) -> none"
+  else
+    fail "omp:get_state(reused pid) expected 'none', got '$state'"
+  fi
+
+  # Missing file → none
+  state=$(get_state "$TMP_OMP_DIR/state/does_not_exist.json" 2>/dev/null)
+  TOTAL=$((TOTAL + 1))
+  if [ "$state" = "none" ]; then
+    pass "omp:get_state(missing file) -> none"
+  else
+    fail "omp:get_state(missing file) expected 'none', got '$state'"
+  fi
+}
+
+test_omp_session_resolution() {
+  [ -z "$ALIVE_OMP_PID" ] && return 0
+  OMP_AGENT_DIR="$TMP_OMP_DIR"
+
+  # Active (older) must beat inactive (newer) for the same root pid
+  local picked
+  picked=$(_omp_resolve_sidecar "$ALIVE_OMP_PID" "$TMP_OMP_DIR/state" 2>/dev/null)
+  TOTAL=$((TOTAL + 1))
+  if [ "$picked" = "$TMP_OMP_DIR/state/omp-pair_active.json" ]; then
+    pass "omp:resolution prefers active over newer-inactive"
+  else
+    fail "omp:resolution expected omp-pair_active.json, got '$picked'"
+  fi
+
+  # Unrelated pid must not resolve anything
+  picked=$(_omp_resolve_sidecar "123456" "$TMP_OMP_DIR/state" 2>/dev/null)
+  TOTAL=$((TOTAL + 1))
+  if [ -z "$picked" ]; then
+    pass "omp:resolution ignores other pids"
+  else
+    fail "omp:resolution matched a wrong pid: '$picked'"
+  fi
+
+  # get_session resolves the pane's omp to the same sidecar
+  picked=$(get_session "$ALIVE_OMP_PID" 2>/dev/null)
+  TOTAL=$((TOTAL + 1))
+  if [ "$picked" = "$TMP_OMP_DIR/state/omp-pair_active.json" ]; then
+    pass "omp:get_session resolves pane session"
+  else
+    fail "omp:get_session expected omp-pair_active.json, got '$picked'"
+  fi
+}
+
 test_detect_agents_script() {
   TOTAL=$((TOTAL + 1))
   local script="$PROJECT_DIR/scripts/detect_agents.sh"
@@ -224,6 +428,13 @@ run_module_tests() {
   if [ "$module_name" = "pi" ]; then
     test_pi_state_parsing
   fi
+
+  # omp-specific tests (detect, state parsing, session resolution)
+  if [ "$module_name" = "omp" ]; then
+    test_omp_detect
+    test_omp_state_parsing
+    test_omp_session_resolution
+  fi
 }
 
 # ── Main ─────────────────────────────────────────────────────────
@@ -251,6 +462,19 @@ main() {
     [[ "$(basename "$module")" == "template.sh" ]] && continue
     run_module_tests "$module"
   done
+
+  # omp state-machine reducer — pure TS, runs with bun, no omp needed
+  echo "── omp reducer (bun) ──"
+  TOTAL=$((TOTAL + 1))
+  if command -v bun >/dev/null 2>&1; then
+    if bun run "$PROJECT_DIR/tests/test_omp_state_machine.ts" >/dev/null 2>&1; then
+      pass "omp reducer passes (bun run)"
+    else
+      fail "omp reducer failed (bun run)"
+    fi
+  else
+    pass "omp reducer skipped (bun not installed)"
+  fi
 
   # Test core scripts
   echo "── Core scripts ──"

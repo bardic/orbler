@@ -5,6 +5,7 @@
 | Pi          | `pi.sh`         | ✅     |
 | Claude Code | `claude.sh`     | ✅     |
 | OpenCode    | `opencode.sh`   | ✅     |
+| omp         | `omp.sh`        | ✅     |
 | Template    | `template.sh`   | 📝     |
 
 ## State Model

@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+#
+# orbler uninstall — removes exactly what bin/install recorded in the
+# manifest (~/.orbler/manifest.json). Only deletes paths listed there;
+# never touches any other agent config. Idempotent.
+#
+
+set -uo pipefail
+
+manifest_dir="${ORBLER_STATE_DIR:-$HOME/.orbler}"
+manifest="$manifest_dir/manifest.json"
+
+if [ ! -f "$manifest" ]; then
+  echo "ℹ️  No orbler manifest found ($manifest) — nothing to remove."
+  exit 0
+fi
+
+removed=0
+
+# Files to delete (jq, else grep fallback)
+scrubbed_files=""
+if command -v jq >/dev/null 2>&1; then
+  scrubbed_files=$(jq -r '.installed[].files[]?' "$manifest" 2>/dev/null || true)
+  state_dir=$(jq -r '.installed[].stateDir? // empty' "$manifest" 2>/dev/null | head -n1)
+else
+  scrubbed_files=$(grep -o '"files"[[:space:]]*:[[:space:]]*\[[^]]*\]' "$manifest" 2>/dev/null | grep -o '"[^"]*\.ts"' | tr -d '"')
+  state_dir=$(grep -o '"stateDir"[[:space:]]*:[[:space:]]*"[^"]*"' "$manifest" 2>/dev/null | head -n1 | sed -E 's/.*"stateDir"[[:space:]]*:[[:space:]]*"([^"]*)".*/\1/')
+fi
+
+while IFS= read -r f; do
+  [ -n "$f" ] || continue
+  if [ -f "$f" ]; then
+    rm -f "$f"
+    echo "  removed $f"
+    removed=1
+  fi
+  # Legacy companion from pre-single-file installs (same dir, orbler-owned).
+  legacy="${f%/*}/omp-state-machine.ts"
+  if [ -n "$legacy" ] && [ -f "$legacy" ]; then
+    rm -f "$legacy"
+    echo "  removed $legacy"
+    removed=1
+  fi
+done <<< "$scrubbed_files"
+
+# Sidecars + state dir
+if [ -n "$state_dir" ] && [ -d "$state_dir" ]; then
+  omp_files=0
+  for f in "$state_dir"/omp-*.json; do
+    if [ -f "$f" ]; then
+      rm -f "$f"
+      omp_files=$((omp_files + 1))
+    fi
+  done
+  if [ "$omp_files" -gt 0 ]; then
+    echo "  removed $omp_files sidecar(s) from $state_dir"
+    removed=1
+  fi
+  rmdir "$state_dir" 2>/dev/null || true
+fi
+
+rm -f "$manifest"
+
+if [ "$removed" -eq 1 ]; then
+  echo "✅ orbler uninstall complete (manifest removed)"
+else
+  echo "ℹ️  Manifest present but listed paths were already gone — removed manifest."
+fi

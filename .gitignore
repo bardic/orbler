@@ -1,0 +1,38 @@
+# OS
+.DS_Store
+Thumbs.db
+*~
+
+# Editors / IDEs
+.vscode/
+.idea/
+*.swp
+*.swo
+.*.sw?
+\#*\#
+.\#*
+
+# Python (scripts/pi_grid_fit.py)
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Node / Bun / TypeScript (hooks/, tests/*.ts)
+node_modules/
+*.tsbuildinfo
+dist/
+
+# Runtime artifacts (normally written outside the repo, guard against strays)
+*.log
+*.pid
+*.state
+tmp/
+
+# Env / secrets
+.env
+.env.*
+!.env.example
+
+# Local Claude Code settings
+.claude/settings.local.json
