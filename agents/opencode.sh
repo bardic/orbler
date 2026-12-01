@@ -3,7 +3,6 @@
 # OpenCode Agent Module
 # Detects OpenCode CLI processes and parses session state
 #
-# OpenCode is the underlying provider for pi and other agents.
 # Session format: ~/.opencode/sessions/*.jsonl or similar
 #
 

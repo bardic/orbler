@@ -1,7 +1,7 @@
 /**
  * Headless reducer tests — run with `bun run tests/test_omp_state_machine.ts`.
  * Pure TS, no omp installation required (CI-safe). Covers every row of the
- * event→state precedence table in omp_agent_draft.md §5.2.
+ * event→state precedence table in docs/design/omp-2-design.md §5.2.
  */
 import {
   parentSessionIdFromFile,

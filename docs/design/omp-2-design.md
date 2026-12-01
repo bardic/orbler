@@ -1,12 +1,36 @@
 # Draft: First-class `omp` agent for orbler (hook-written state sidecar)
 
-**Phase:** EGM draft (design pass after `concepts_brief.md`)
-**Date:** 2026-11-10
-**Status:** DRAFT — v1, ready for goldfish review
-**Input:** `concepts_brief.md` (7-lens BRAINSTORM synthesis, decisions D1–D6)
+**Phase:** EGM draft (design pass after [`omp-1-brief.md`](omp-1-brief.md))
+**Date:** 2026-11-10 · **Updated:** 2026-12-01
+**Status:** IMPLEMENTED (v1 + subagent detection). Corrections from the live
+probe are folded in below and summarised in §0.
+**Input:** `omp-1-brief.md` (7-lens BRAINSTORM synthesis, decisions D1–D6)
 **Spike evidence:** gathered live in this session against `omp://hooks.md` and
 `omp://extensions.md`, plus the orbler source at the workspace root. Items the
 spike could not settle are marked **PROBE** in §2 and §12.
+
+---
+
+## 0. As built — corrections from the live probe (2026-12-01)
+
+A spy hook logged every event (names and payload *shapes* only) through one
+omp session that spawned two `task` subagents. What it showed, and what
+changed as a result:
+
+| Draft assumption | Observed | Change |
+|---|---|---|
+| `session_stop` = session over → delete sidecar (§5.2 #18) | Fires at the **end of every run**, followed by `agent_end`; omp stays open | `session_stop` → `idle`, sidecar kept. Only `session_shutdown` deletes |
+| `agent_start` = "subagent spawned" (§5.2 #8) | The agent loop starting, for **each** session (top-level or subagent) | Still maps to `working`; comment corrected |
+| Subagents unknown (§2.2 probe 3, §12 risk 6) | `task` subagents run **in-process** (same pid), each with its own session id, firing their own `session_start`/`agent_start`/turn/tool events. They end with `agent_end` and **never** fire `session_shutdown`. `task` returns immediately — subagents are always background; the parent continues and later calls `wait` | Sidecar gains `parentSessionId`; subagent sidecars are removed at `agent_end`; `omp.sh` counts busy subagent sidecars of the pane's session → `background` + "+N subagents" in the HUD |
+| Subagent ↔ parent link | Subagent transcript lives at `sessions/<cwd>/<ts>_<parentId>/<TaskName>.jsonl` (inside the parent's session dir); `getParentSession()` is not available | `parentSessionIdFromFile()` derives the parent id from the path |
+| `ctx.sessionManager.getSessionId()` names the session (§2.1) | True — but the shipped hook read it wrong (stored the function, then looked `.getSessionId` up on it) and every session fell back to `process.pid` | Fixed: methods called bound; reducer state kept **per session id**. Before the fix the parent and all its subagents overwrote one `omp-<pid>.json` |
+| Sidecar delete on shutdown (§5.3) | Never happened: the handler cleared reducer state *before* `persist()` looked up which file to delete | `persist(sessionId, file)` takes the id explicitly |
+| `ctx` has enumerable members | Only `ui` is enumerable; `sessionManager` etc. are getters | No change needed (`typeof` checks work on getters) |
+
+Also as built: the reducer and factory are one file (§5.1); `bin/install`
+runs once on the first plugin load (marker `~/.orbler/installed`), then by
+hand; the omp module's staleness for subagents is `SUBAGENT_STALE_SEC`
+(`scripts/lib.sh`, 30 min).
 
 ---
 
@@ -38,7 +62,7 @@ Two design decisions are made where the brief left them open:
   A blocked mid-turn agent is not finished. Keep the current state, set
   `blocked: true` / `blockedBy: "tool_approval"` in the sidecar; the HUD can
   show the banner (Phase 2). No new state value, so `get_symbol` /
-  `urgency_score` / `window_bg_color` stay untouched (brief D6).
+  `urgency_score` stay untouched (brief D6).
 - **Retries/compactions are transient → map to `working`, never flap.**
   `auto_retry_start/end`, `auto_compaction_start/end` set `working`; the end
   events return to `thinking` (model phase resumes).
@@ -61,7 +85,7 @@ Two design decisions are made where the brief left them open:
 | Contract wiring | `detect_agents.sh` sources each `agents/*.sh`, calls `detect "$pids"` → `get_session "$pids"` → `get_state "$session" "$PANE_ID"`, prints `agent:session:state`; pids arrive **`sort -un`** (BFS order lost) | `scripts/detect_agents.sh` main |
 | State vocabulary | `thinking|working|background|idle|error|none`; `background` = turn ended + background shell still running | `scripts/lib.sh` |
 
-### 2.2 Still to probe (Phase 0 remainder, needs a live omp session)
+### 2.2 Probes (answered 2026-12-01 unless noted — see §0)
 
 These are cheap, one-time observations; none blocks the module or installer,
 which are written defensively against all answers:
@@ -72,11 +96,9 @@ which are written defensively against all answers:
 2. **`session_switch` delivery** — which session's handler fires (incoming,
    outgoing, or both)? §5.2 sweeps siblings on the handler side, so the design
    is correct either way; the probe just confirms the blast radius.
-3. **Subagent sessions** — do task/child sessions fire their own
-   `session_start`/`turn_start` through the hook, and is there a ctx tell to
-   distinguish them? Known limitation §10 until answered.
-4. **Factory export** — confirm exact export name/default shape by loading a
-   spy hook that logs one event, then remove it.
+3. **Subagent sessions** — **answered (§0):** yes, each fires its own
+   events with its own session id; the tell is the transcript path.
+4. **Factory export** — **answered:** `export default function (pi)`.
 5. **Env vars** — scan `pid_environ_all` of a running omp for a session
    var (like pi's `PI_SESSION_FILE`). If present, `get_session` gets a
    one-line shortcut; the root-pid algorithm in §6.2 works regardless.
@@ -131,7 +153,8 @@ uninstall.
   "cwd": "/home/u/Development/projects/orbler",
   "active": true,             // pane-resolution tiebreak; §5.2
   "blocked": false,           // tool approval wait
-  "blockedBy": null           // null | "tool_approval"
+  "blockedBy": null,          // null | "tool_approval"
+  "parentSessionId": null     // subagent (task) sessions: the spawning session's id
 }
 ```
 
@@ -140,7 +163,7 @@ Decisions baked in:
 - **`pid` is the primary staleness signal**; `timestamp` is secondary (§4.4).
   Both present, both required (D3).
 - **Epoch seconds, not ms, not ISO**: bash `date +%s` is portable to BSD/macOS,
-  jq arithmetic is trivial. 2 s poll cadence needs no sub-second precision.
+  jq arithmetic is trivial. A 5 s poll cadence needs no sub-second precision.
 - **`version` is a discriminator, not negotiator**: the hook writes 1; future
   majors bump it; orbler reads any `version` and only requires `state`,
   `timestamp`, `pid`. Unknown fields survive round-trips (hook preserves them).
@@ -182,8 +205,11 @@ is meaningless — `sort -un`):
 4. If `.pid == root` matches nothing (e.g. hook not yet loaded), return empty
    (exit 1) → `detect_agents.sh` prints `omp::none`.
 
-Same-process child (task) sessions share the root pid; those sidecars are
-handled by the `active` preference and the known limitation in §10.
+Same-process child (task) sessions share the root pid. Their sidecars carry
+`parentSessionId` and are **never** resolved as the pane's session; instead
+`_omp_running_subagents` counts busy ones whose parent is the pane's session
+(fresh within `SUBAGENT_STALE_SEC`), turning an `idle` parent into
+`background` (§0).
 
 ### 4.4 Staleness & crash guard (the part every earlier draft got subtly wrong)
 
@@ -254,8 +280,8 @@ timestamp on the same state so busy files stay fresh.
 | 5 | `tool_result` | `thinking` | back to model |
 | 6 | `tool_approval_requested` | *unchanged*; `blocked=true, blockedBy="tool_approval"` | **not** `idle` (mid-turn; see §1). Fires only with an approval handler registered — best-effort |
 | 7 | `tool_approval_resolved` | *unchanged*; `blocked=false` | |
-| 8 | `agent_start` | `working` | subagent spawned = pane busy |
-| 9 | `agent_end` | `thinking` if in turn (from `turn_start`, not yet `turn_end`) else keeps prior | parent resumes |
+| 8 | `agent_start` | `working` | the session's agent loop started; also *creates* a sidecar if none exists (reactivated subagent) |
+| 9 | `agent_end` | subagent: **delete** own sidecar (done); otherwise `thinking` if in turn, else keeps prior | subagents never get `session_shutdown` |
 | 10 | `before_agent_start` | *unchanged* | context injection; payload only |
 | 11 | `auto_retry_start` | `working` | transient — never flap thinking↔working |
 | 12 | `auto_retry_end` | `thinking` | model resumes |
@@ -263,8 +289,9 @@ timestamp on the same state so busy files stay fresh.
 | 14 | `auto_compaction_start` / `_end` | `working` / `thinking` | mid-turn maintenance |
 | 15 | `ttsr_triggered`, `todo_reminder`, `goal_updated` | *unchanged* | informational |
 | 16 | `session_before_switch` / `_branch` / `_compact` / `_tree` | *unchanged* | |
-| 17 | `session_switch` | same rule as #1; **sweep**: mark sibling sidecars (`pid == own pid`, `sessionId != own`) `active=false`, self `active=true` | new active session wins the pane (works whether the handler fires in incoming or outgoing session — sweep is idempotent both ways) |
-| 18 | `session_shutdown` / `session_stop` | **delete** own sidecar | best-effort; crash path is covered by §4.4 instead |
+| 17 | `session_switch` | same rule as #1; **sweep**: mark sibling sidecars (`pid == own pid`, `sessionId != own`, not subagents) `active=false`, self `active=true` | new active session wins the pane (works whether the handler fires in incoming or outgoing session — sweep is idempotent both ways) |
+| 18 | `session_shutdown` | **delete** own sidecar | best-effort; crash path is covered by §4.4 instead |
+| 18b | `session_stop` | `idle` (sidecar kept) | end of a run, not of the session (§0) |
 | — | `message_*` (brief) | — | **does not exist** — see §1; stream events not subscribed in v1 |
 
 Ordering collisions ("precedence" in the strict sense): there is no event
@@ -291,17 +318,16 @@ with the next event.
 |---|---|
 | `detect "$pids"` | 0 if any pid's argv0 is `omp` (and not another agent); else 1 |
 | `get_session "$pids"` | §4.3 root-pid collapse → newest active sidecar path; echo path, 0/1 |
-| `get_state "$session" "$PANE_ID"` | §4.2 read + §4.4 liveness gate; echo `thinking\|working\|idle\|none`. Second arg accepted and ignored (no `background` screen-scrape in v1) |
+| `get_state "$session" "$PANE_ID"` | §4.2 read + §4.4 liveness gate; echo `thinking\|working\|idle\|background\|none` (`background` = idle with running subagents) |
+| `get_detail "$session"` | HUD text `+N subagents` (only computed for the HUD) |
 | `get_name` | `omp` |
 
 - Env override for tests/sandboxes: `OMP_AGENT_DIR` (mirrors
   `PI_CODING_AGENT_DIR`), default `$HOME/.omp/agent`; state dir =
   `$OMP_AGENT_DIR/state`.
-- `background` is **out of v1**: the claude module detects it by screen-capture
-  of "N shell(s) still running", which omp's TUI doesn't print. If omp later
-  exposes a background-shell signal, it lands in the sidecar (`blocked` proved
-  the pattern). Documented limitation, not a regression — omp panes report
-  `idle` where they'd previously have no orb at all.
+- `background` comes from running **subagents** (§0). Background *shells*
+  are still not detected for omp: the claude module screen-scrapes "N
+  shell(s) still running", which omp's TUI doesn't print.
 - `@omp_stale_after` (tmux option, default 30) — §4.4 TTL. No other new
   options; `@pi_*` namespace untouched.
 
@@ -316,8 +342,9 @@ with the next event.
    opencode / pi configs never touched (their modules stay on
    inference+JSONL).
 2. **Write**: `mkdir -p ~/.omp/agent/hooks/pre ~/.omp/agent/state`; copy
-   `hooks/omp-state.ts` + `hooks/omp-state-machine.ts` (idempotent: skip if
-   content identical, else overwrite).
+   `hooks/omp-state.ts` (single file, §5.1; idempotent: skip if content
+   identical, else overwrite). A split-out `omp-state-machine.ts` from early
+   installs is removed.
 3. **Record** `~/.orbler/manifest.json`:
    `{"plugin":"orbler","version":"…","installed":[{"agent":"omp","hook":…,"stateDir":…,"files":[…],"dirs":[…]}],"at":"ISO"}`.
    Everything uninstall touches comes from the manifest — nothing else
@@ -336,13 +363,13 @@ Follows `tests/test_agent_modules.sh` conventions plus one new harness:
 
 | Test | What it proves | Runs without omp? |
 |---|---|---|
-| `tests/test_omp_state_machine.ts` | The pure reducer, fed fixture event sequences → expected states: every row of the §5.2 table, turn_end/pending-messages refinement, approval blocked→resolved, retry no-flap, switch sweep, shutdown delete, unknown event ignore | yes (bun or node; `bun test` when `command -v bun`, else skip with NOTE) |
+| `tests/test_omp_state_machine.ts` | The pure reducer, fed fixture event sequences → expected states: every row of the §5.2 table, turn_end/pending-messages refinement, approval blocked→resolved, retry no-flap, switch sweep, shutdown delete, unknown event ignore | yes (`bun`, else omp's embedded bun via `BUN_BE_BUN=1 omp run`; skipped if neither) |
 | `test_get_state_parsing` (in `test_agent_modules.sh`) | `get_state` on fixture sidecars: thinking/working/idle/blocked/null-fields; missing file → `none`; **dead-pid fixture → `none`** (fixture pid = a self-spawned `sleep` that exits); stale+argv0-unreadable+non-idle → `none` | yes |
 | `test_get_session_resolution` | Fixture dir `$OMP_AGENT_DIR/state/` with two sidecars, same pid, one `active:false`+newer → active wins; different pids → pid filter wins; empty dir → exit 1 | yes |
 | `test_detect` | argv0-based detect against synthetic `bash -c 'exec -a omp sleep 3'` | yes (Linux) |
 
-New fixtures live in `tests/fixtures/omp/`; module tests set `OMP_AGENT_DIR`
-instead of touching `~/.omp` — no foreign-config writes in CI (the probe in
+Fixtures are generated by the test script into a temp dir; module tests set
+`OMP_AGENT_DIR` instead of touching `~/.omp` — no foreign-config writes in CI (the probe in
 §2.2 stays a manual, one-time action).
 
 ---
@@ -379,7 +406,7 @@ still deferred); journal fallback only if a real signal gap appears.
 
 ---
 
-## 11. Decisions log (vs. `concepts_brief.md`)
+## 11. Decisions log (vs. `omp-1-brief.md`)
 
 | Decision | Brief | Draft |
 |---|---|---|
@@ -401,16 +428,16 @@ still deferred); journal fallback only if a real signal gap appears.
 | 3 | Multi-session single-file collisions | **Resolved**: per-session files + `active` + root-pid collapse |
 | 4 | Hook API drift (`[INFERENCE]` → now documented) | **Mitigated**: defensive hook (never throws, errors isolated by omp's runner), unknown-field-tolerant reads, `version` field, degradation = `none`. A renamed event degrades gracefully; orbler errors surface as `HookError` in omp, never break it |
 | 5 | Silent cross-tool mutation | **Mitigated**: probe-and-gate, manifest-recorded, real uninstaller |
-| 6 | Subagent sidecar confusion (new) | **Known limitation**: task-child sessions share root pid; `active` preference + truthful "busy = busy" value; deep-link identity lost until probe #3 answers |
+| 6 | Subagent sidecar confusion (new) | **Resolved** (§0): `parentSessionId` keeps subagent sidecars out of pane resolution and feeds the subagent count |
 | 7 | Pid reuse (new) | argv0 re-check on every liveness pass; residual window bounded by poll cadence |
 | 8 | `tool_approval_requested` availability (new) | observability-only event — no banner when no approval handler; HUD treats `blocked` as best-effort |
 
 ---
 
-## 13. Next step
+## 13. Status
 
-Phase 1 implementation on a task branch: `agents/omp.sh` + reducer + hook +
-installer/uninstaller + tests + docs, per the frozen scope above. Run the
-§2.2 probes first (one spy-hook session) and fold answers into the reducer
-tests. Green gate = `tests/test_agent_modules.sh` + `bun test
-tests/test_omp_state_machine.ts` + `lint.sh`.
+Phase 1 shipped, plus subagent detection from Phase 2. Green gate:
+`./lint.sh` (includes `tsc --strict` on the hook) and
+`tests/test_agent_modules.sh` (includes the reducer tests, run via `bun` or
+omp's embedded bun). Remaining Phase 2 ideas: richer schema (`toolName`,
+`model`), HUD approval banner from `blocked`, retry pulse, deep links.

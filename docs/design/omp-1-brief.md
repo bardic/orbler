@@ -1,5 +1,11 @@
 # Feature: First-class `omp` agent for orbler (hook-written state sidecar)
 
+> **Historical — superseded.** This is the original brainstorm brief. The
+> design that was built, and what changed once it met a live omp, is in
+> [`omp-2-design.md`](omp-2-design.md); the running code (`agents/omp.sh`,
+> `hooks/omp-state.ts`) is the source of truth. Kept for the reasoning
+> behind decisions D1–D6.
+
 **Author:** EGM Synthesizer (aggregating the 7-lens BRAINSTORM swarm)
 **Date:** 2026-11-10
 **Method note:** Parallel Goldfish spawning was hard-disabled for this run (environmental). All seven lenses (`egm-design`, `egm-codebase-details`, `egm-zoom-out`, `egm-comprehension`, `egm-implementation-readiness`, `egm-structural`, `egm-inventive-catalyst`) were therefore executed in-line by the synthesizer, each grounded in the actual orbler source at the workspace root. Status for all seven: **completed**. Findings labeled `[INFERENCE]` go beyond stated facts.

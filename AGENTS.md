@@ -12,7 +12,11 @@
 
 `thinking` → waiting for LLM · `working` → tool execution · `background` → turn ended, subagents/shells still running · `idle` → awaiting input · `error` → failed
 
-Shared defaults, state rules and helpers live in `scripts/lib.sh` — use them, don't re-declare.
+## Conventions
+
+- Defaults, state rules and helpers live in `scripts/lib.sh` — use them, don't re-declare. A new default goes there, in `orbler.tmux`'s `set -goq` block, and in README's Configuration table.
+- Agent modules stay bash-3.2-safe (no associative arrays); see `agents/template.sh` for the contract.
+- The omp hook's design and the live-probe findings: `docs/design/omp-2-design.md` (§0).
 
 ## Check
 
