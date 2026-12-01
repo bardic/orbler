@@ -1,11 +1,9 @@
 #!/usr/bin/env bash
 #
-# orbler — detect pi harness state and display in tmux status bar
-#
-# Monitors pi coding agent sessions to detect when the LLM is thinking,
-# tools are running, or the agent is idle waiting for user input.
-#
-# Provides a HUD popup to see all running agents and jump to them.
+# orbler — show what your coding agents (pi, Claude Code, OpenCode, omp)
+# are doing in the tmux status bar, with a HUD and a live grid to jump to
+# whichever one needs you. Entry point: seeds defaults, hooks, keys and
+# starts the watcher.
 #
 # Usage in ~/.tmux.conf:
 #   run-shell '~/path/to/orbler/orbler.tmux'
@@ -40,6 +38,7 @@ tmux \
   set -goq @pi_window_bg_error "$ORBLER_DEFAULT_WINDOW_BG_ERROR" \; \
   set -goq @pi_window_bg_idle "$ORBLER_DEFAULT_WINDOW_BG_IDLE" \; \
   set -goq @pi_window_bg_background "$ORBLER_DEFAULT_WINDOW_BG_BACKGROUND" \; \
+  set -goq @omp_stale_after "$ORBLER_DEFAULT_OMP_STALE_AFTER" \; \
   set -gq @pi_state_symbol "" \; \
   set -gq @pi_state none
 # ^ Global fallbacks. The real values are PANE options (set -p) written by

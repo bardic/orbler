@@ -12,7 +12,7 @@ Thumbs.db
 \#*\#
 .\#*
 
-# Python (scripts/pi_grid_fit.py)
+# Python (scripts/pi_grid.py)
 __pycache__/
 *.py[cod]
 .venv/
@@ -28,6 +28,7 @@ dist/
 *.pid
 *.state
 tmp/
+tests/tmp_*/
 
 # Env / secrets
 .env

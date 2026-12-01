@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 #
-# pi_grid_popup.sh — open a tmux popup showing a live grid of all agent panes
+# pi_grid_popup.sh — open a popup with a live grid of every agent pane
+# (rendered by pi_grid.py), most urgent first.
+#
+# Usage: pi_grid_popup.sh [client]   (#{client_name} from the key binding)
 #
 
 set -euo pipefail
@@ -9,48 +12,38 @@ CURRENT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib.sh
 source "$CURRENT_DIR/lib.sh"
 
-# Client that pressed the key (#{client_name} from the binding)
 CLIENT="${1:-}"
+GRID_WIDTH="95%"
+GRID_HEIGHT="90%"
 
-# The renderer does its display-width padding and chrome stripping in python3;
-# without it every cell comes out garbage, so fail loudly instead.
-if ! command -v python3 >/dev/null 2>&1; then
+if ! has_cmd python3; then
   tmux display-message ${CLIENT:+-c "$CLIENT"} "Orbler grid view needs python3" 2>/dev/null || true
   echo "orbler: the live grid view needs python3 on PATH" >&2
   exit 1
 fi
 
-gather_panes() {
-  local pane_id agents
-  while read -r pane_id; do
-    [ -z "$pane_id" ] && continue
-    agents=$("$CURRENT_DIR/detect_agents.sh" "$pane_id" 2>/dev/null || true)
-    [ -z "$agents" ] && continue
-    echo "$pane_id"
-  done < <(tmux list-panes -a -F '#{pane_id}')
-}
-
-panes=$(gather_panes)
+# One pane per cell, even if it runs two agents
+panes=$("$CURRENT_DIR/pi_hud.sh" panes 2>/dev/null | awk '!seen[$0]++' || true)
 if [ -z "$panes" ]; then
   tmux display-message ${CLIENT:+-c "$CLIENT"} "No agents found"
   exit 0
 fi
 
-tmpdir=$(mktemp -d -t orbler-grid-XXXXXX)
-pane_list_file="$tmpdir/panes"
-echo "$panes" > "$pane_list_file"
+load_orb_symbols
+STATES_FILE="$(orbler_runtime_dir || echo /nonexistent)/$ORBLER_STATES_FILE"
 
-# A tiny generated runner, not a templated one — avoids the sed -i /
-# placeholder-replace pitfall that broke this same pattern once already
-# (GNU vs BSD sed disagree on -i syntax).
-runner="$tmpdir/run"
-{
-  printf '#!/bin/bash\n'
-  printf '"%s" "%s"\n' "$CURRENT_DIR/pi_grid_render.sh" "$pane_list_file"
-  printf 'rm -rf %q\n' "$tmpdir"
-} > "$runner"
-chmod +x "$runner"
+# Pane ids (%N) need no quoting; the script path might
+cmd="exec python3 $(printf '%q' "$CURRENT_DIR/pi_grid.py") ${panes//$'\n'/ }"
 
-GRID_WIDTH="95%"
-GRID_HEIGHT="90%"
-tmux display-popup ${CLIENT:+-c "$CLIENT"} -E -w "$GRID_WIDTH" -h "$GRID_HEIGHT" -T "Orbler Live Grid (q to close)" "$runner"
+# No popup border: every cell draws its own box. -e (tmux 3.2+) hands the
+# renderer the state file, the client to jump with and the user's orb symbols.
+tmux display-popup ${CLIENT:+-c "$CLIENT"} -E -B -w "$GRID_WIDTH" -h "$GRID_HEIGHT" \
+  -e "ORBLER_STATES_FILE=$STATES_FILE" \
+  -e "ORBLER_CLIENT=$CLIENT" \
+  -e "ORBLER_SYM_THINKING=$ORB_SYM_THINKING" \
+  -e "ORBLER_SYM_WORKING=$ORB_SYM_WORKING" \
+  -e "ORBLER_SYM_BACKGROUND=$ORB_SYM_BACKGROUND" \
+  -e "ORBLER_SYM_IDLE=$ORB_SYM_IDLE" \
+  -e "ORBLER_SYM_ERROR=$ORB_SYM_ERROR" \
+  -e "ORBLER_SYM_NONE=$ORB_SYM_NONE" \
+  "$cmd"

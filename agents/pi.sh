@@ -58,7 +58,7 @@ get_session() {
         local session_subdir="$pi_session_dir/--${encoded_cwd}--"
         if [ -d "$session_subdir" ]; then
           local found
-          found=$(ls -t "$session_subdir"/*.jsonl 2>/dev/null | head -n1)
+          found=$(newest_jsonl "$session_subdir")
           if [ -n "$found" ] && [ -f "$found" ]; then
             echo "$found"
             return 0
@@ -73,28 +73,13 @@ get_session() {
 
 # Parse pi's state from session file
 get_state() {
-  local session_file="$1"
-
-  if [ ! -f "$session_file" ]; then
-    echo "none"
-    return 0
-  fi
-
-  # Use jq if available, otherwise fall back to grep
-  if command -v jq >/dev/null 2>&1; then
-    _get_state_jq "$session_file"
-  else
-    _get_state_grep "$session_file"
-  fi
+  session_state "$1" _pi_state_jq _pi_state_grep
 }
 
-_get_state_jq() {
+_pi_state_jq() {
   local session_file="$1"
 
-  # One jq invocation extracting type/role/stopReason in a single pass
-  # — the previous version forked jq 4 times (tail|jq -s, then three
-  # echo|jq reads of the same object), which dominated per-pane scan cost
-  # on the prefix+a hot path.
+  # One jq pass for type / role / stopReason
   local fields
   fields=$(tail -n "$SESSION_TAIL_LINES" "$session_file" 2>/dev/null | jq -rs '
     [ .[] | select(type == "object") ]
@@ -135,7 +120,7 @@ _get_state_jq() {
   esac
 }
 
-_get_state_grep() {
+_pi_state_grep() {
   local session_file="$1"
   local last_message
   last_message=$(tail -n "$SESSION_TAIL_LINES" "$session_file" 2>/dev/null | grep '"type":"message"' | tail -n1)

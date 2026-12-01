@@ -28,7 +28,7 @@ SERVER_GONE_LIMIT=30
 
 RUNTIME_DIR=$(orbler_runtime_dir) || exit 0
 PID_FILE="$RUNTIME_DIR/$ORBLER_PID_FILE"
-# pane:state lines, read by the grid popup (pi_grid_render.sh)
+# pane:state lines, read by the grid view (pi_grid.py)
 STATES_FILE="$RUNTIME_DIR/$ORBLER_STATES_FILE"
 
 watcher_alive "$RUNTIME_DIR" && exit 0
@@ -86,7 +86,7 @@ send_notification() {
   # User command; may carry its own args ("notify-send -u low")
   local -a notify_cmd
   read -r -a notify_cmd <<< "$NOTIFY_CMD"
-  if [ "${#notify_cmd[@]}" -gt 0 ] && command -v "${notify_cmd[0]}" >/dev/null 2>&1; then
+  if [ "${#notify_cmd[@]}" -gt 0 ] && has_cmd "${notify_cmd[0]}"; then
     if [ "$(basename "${notify_cmd[0]}")" = "notify-send" ]; then
       "${notify_cmd[@]}" -a orbler "$title" "$body" 2>/dev/null && return 0
     else
@@ -95,7 +95,7 @@ send_notification() {
   fi
 
   # macOS — strings go in as argv, not AppleScript source
-  if command -v osascript >/dev/null 2>&1; then
+  if has_cmd osascript; then
     osascript \
       -e 'on run argv' \
       -e 'display notification (item 2 of argv) with title (item 1 of argv)' \
@@ -109,7 +109,7 @@ send_notification() {
       "$window_info" "$pane_id" 2>/dev/null && return 0
   fi
 
-  if command -v mail >/dev/null 2>&1 && [ -n "${NOTIFY_EMAIL:-}" ]; then
+  if has_cmd mail && [ -n "${NOTIFY_EMAIL:-}" ]; then
     echo "$body" | mail -s "$title" "$NOTIFY_EMAIL" 2>/dev/null && return 0
   fi
 

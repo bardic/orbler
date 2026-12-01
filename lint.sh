@@ -5,7 +5,7 @@
 #   shell       bash -n + shellcheck (config: .shellcheckrc)
 #   typescript  tsc --noEmit --strict on the omp hook + its tests, or a
 #               bun build syntax check when tsc isn't installed
-#   python      syntax check of the grid renderer helper
+#   python      syntax check of the grid renderer
 #
 # Usage: lint.sh
 # Tools that aren't installed are reported as skipped, not as failures.
@@ -76,8 +76,8 @@ fi
 # ── Python ───────────────────────────────────────────────────────────────────
 echo "python"
 if command -v python3 >/dev/null 2>&1; then
-  check "syntax scripts/pi_grid_fit.py" python3 -c \
-    'import ast, sys; ast.parse(open(sys.argv[1]).read(), sys.argv[1])' scripts/pi_grid_fit.py
+  check "syntax scripts/pi_grid.py" python3 -c \
+    'import ast, sys; ast.parse(open(sys.argv[1]).read(), sys.argv[1])' scripts/pi_grid.py
 else
   skip "python" "python3 not installed"
 fi

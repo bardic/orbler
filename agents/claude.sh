@@ -3,9 +3,6 @@
 # Claude Code Agent Module
 # Detects Claude Code CLI processes and parses session state
 #
-# Session format: ~/.claude/projects/{project_id}/sessions/{session_id}.jsonl
-# Or: ~/.claude-code/sessions/*.jsonl
-#
 
 # Detect if Claude Code is running in the given process tree
 detect() {
@@ -25,71 +22,35 @@ detect() {
   return 1
 }
 
-# Get the session file for Claude Code
+# Get the session file for Claude Code.
+#
+# Sessions live centrally in ~/.claude/projects/<encoded-cwd>/<id>.jsonl,
+# where encoded-cwd is the cwd with every non-alphanumeric character
+# replaced by "-". Prefer the exact session via CLAUDE_CODE_SESSION_ID
+# (Linux only), since several panes can share a cwd; else the newest.
 get_session() {
-  local pids="$1"
-  local session_file=""
+  local pids="$1" pid cwd project_dir session_id session_file
 
-  # Method 1: Check for CLAUDE_SESSION_FILE / CLAUDE_PROJECT in the
-  # environment (Linux only) — one target var read per pid instead of
-  # dumping and grepping the whole environ.
   while read -r pid; do
     [ -z "$pid" ] && continue
-
-    local session_file
-    session_file=$(pid_env_var "$pid" "CLAUDE_SESSION_FILE" 2>/dev/null || true)
-    if [ -n "$session_file" ] && [ -f "$session_file" ]; then
-      echo "$session_file"
-      return 0
-    fi
-
-    local project_id
-    project_id=$(pid_env_var "$pid" "CLAUDE_PROJECT" 2>/dev/null || true)
-    if [ -n "$project_id" ]; then
-      session_file=$(ls -t "$HOME/.claude/projects/$project_id/sessions/"*.jsonl 2>/dev/null | head -n1)
-      if [ -n "$session_file" ] && [ -f "$session_file" ]; then
-        echo "$session_file"
-        return 0
-      fi
-    fi
-  done <<< "$pids"
-
-  # Method 2: Claude Code keeps sessions centrally, not in a project-local
-  # .claude/ dir — ~/.claude/projects/<encoded-cwd>/<session-id>.jsonl,
-  # where encoded-cwd replaces every non-alphanumeric character with "-".
-  # Prefer the exact session via CLAUDE_CODE_SESSION_ID (Linux only) since
-  # multiple panes can share a cwd; fall back to most-recently-modified.
-  while read -r pid; do
-    [ -z "$pid" ] && continue
-    local cwd
     cwd=$(pid_cwd "$pid" 2>/dev/null || true)
     [ -z "$cwd" ] && continue
 
-    local encoded_cwd project_dir
-    encoded_cwd="${cwd//[^a-zA-Z0-9]/-}"
-    project_dir="$HOME/.claude/projects/$encoded_cwd"
+    project_dir="$HOME/.claude/projects/${cwd//[^a-zA-Z0-9]/-}"
     [ -d "$project_dir" ] || continue
 
-    local session_id
     session_id=$(pid_env_var "$pid" "CLAUDE_CODE_SESSION_ID" 2>/dev/null || true)
     if [ -n "$session_id" ] && [ -f "$project_dir/$session_id.jsonl" ]; then
       echo "$project_dir/$session_id.jsonl"
       return 0
     fi
 
-    session_file=$(ls -t "$project_dir"/*.jsonl 2>/dev/null | head -n1)
-    if [ -n "$session_file" ] && [ -f "$session_file" ]; then
+    session_file=$(newest_jsonl "$project_dir")
+    if [ -n "$session_file" ]; then
       echo "$session_file"
       return 0
     fi
   done <<< "$pids"
-
-  # Method 3: Global search
-  session_file=$(ls -t "$HOME/.claude-code/sessions/"*.jsonl 2>/dev/null | head -n1)
-  if [ -n "$session_file" ] && [ -f "$session_file" ]; then
-    echo "$session_file"
-    return 0
-  fi
 
   return 1
 }
@@ -98,19 +59,8 @@ get_session() {
 get_state() {
   local session_file="$1"
   local pane_id="${2:-}"
-
-  if [ ! -f "$session_file" ]; then
-    echo "none"
-    return 0
-  fi
-
   local state
-  # Use jq if available, otherwise grep
-  if command -v jq >/dev/null 2>&1; then
-    state=$(_claude_get_state_jq "$session_file")
-  else
-    state=$(_claude_get_state_grep "$session_file")
-  fi
+  state=$(session_state "$session_file" _claude_get_state_jq _claude_get_state_grep)
 
   # Background work the transcript can't see: the visible turn ends
   # normally ("idle") while it keeps running, so report "background"
@@ -180,8 +130,7 @@ _claude_get_state_jq() {
   # bookkeeping entries interleaved in the log, which must be skipped or
   # the "last line" is often a bookkeeping entry, not the real last turn.
   #
-  # One jq pass extracting role / has-tool_use / stop_reason in a single
-  # pass instead of forking jq 3 times over the same object.
+  # One jq pass for role / has-tool_use / stop_reason.
   last_msg=$(tail -n "$SESSION_TAIL_LINES" "$session_file" 2>/dev/null | jq -rs '
     [.[] | select(.type == "user" or .type == "assistant")]
     | sort_by(.timestamp // "")

@@ -36,24 +36,14 @@ PLUGIN_DIR="$(dirname "$SCRIPT_DIR")"
 echo "Installing orbler..."
 
 # Ensure all scripts are executable
-find "$PLUGIN_DIR/scripts" -name "*.sh" -type f -exec chmod +x {} \; 2>/dev/null || true
-find "$PLUGIN_DIR/agents" -name "*.sh" -type f -exec chmod +x {} \; 2>/dev/null || true
+find "$PLUGIN_DIR/scripts" "$PLUGIN_DIR/agents" -name "*.sh" -type f -exec chmod +x {} + 2>/dev/null || true
 
-# Check for dependencies
-missing_deps=()
-
-if ! command -v jq >/dev/null 2>&1; then
-  missing_deps+=("jq")
-fi
-
-if ! command -v fzf >/dev/null 2>&1; then
-  echo "⚠️  fzf not found - HUD popup will use native menu instead"
-fi
-
-if [ ${#missing_deps[@]} -gt 0 ]; then
-  echo "⚠️  Missing recommended dependencies: ${missing_deps[*]}"
-  echo "   Install with: sudo apt install ${missing_deps[*]}"
-fi
+# Optional tools: report what each missing one costs
+for dep in "jq:session parsing falls back to grep (slower, less exact)" \
+           "fzf:the HUD uses a tmux menu instead of an fzf popup" \
+           "python3:the grid view (prefix + A) is unavailable"; do
+  command -v "${dep%%:*}" >/dev/null 2>&1 || echo "⚠️  ${dep%%:*} not found — ${dep#*:}"
+done
 
 # ── omp state hook (probe-and-gate) ──────────────────────────────
 # orbler never writes into another agent's config uninvited: the hook is
@@ -102,12 +92,4 @@ fi
 # First-load marker: orbler.tmux only auto-runs this installer while it's absent
 date -u +%Y-%m-%dT%H:%M:%SZ > "$STATE_DIR/installed"
 
-echo "✅ orbler installed successfully!"
-echo ""
-echo "Next steps:"
-echo "1. Add to ~/.tmux.conf: set -g @plugin 'git@gitlab.com:openbracket/orbler.git'"
-echo "2. Reload: tmux source-file ~/.tmux.conf"
-echo "3. Install: prefix + I"
-echo ""
-echo "Supported agents: pi, Claude Code, OpenCode, omp (auto-detected; omp gets a state hook when present)"
-echo "Uninstall omp hook: bin/uninstall"
+echo "✅ orbler installed. Undo with bin/uninstall."

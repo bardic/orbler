@@ -3,7 +3,8 @@
 # OpenCode Agent Module
 # Detects OpenCode CLI processes and parses session state
 #
-# Session format: ~/.opencode/sessions/*.jsonl or similar
+# Best effort: session JSONL from $OPENCODE_SESSION_FILE / $OPEN_CODE_SESSION,
+# ~/.opencode/sessions/ or <cwd>/.opencode/*/sessions/.
 #
 
 # Detect if OpenCode is running
@@ -45,7 +46,7 @@ get_session() {
   done <<< "$pids"
 
   # Method 2: Check standard locations
-  session_file=$(ls -t "$HOME/.opencode/sessions/"*.jsonl 2>/dev/null | head -n1)
+  session_file=$(newest_jsonl "$HOME/.opencode/sessions")
   if [ -n "$session_file" ] && [ -f "$session_file" ]; then
     echo "$session_file"
     return 0
@@ -59,7 +60,7 @@ get_session() {
     [ -z "$cwd" ] && continue
 
     if [ -d "$cwd/.opencode" ]; then
-      session_file=$(ls -t "$cwd/.opencode/"**"/sessions/"*.jsonl 2>/dev/null | head -n1)
+      session_file=$(ls -t "$cwd/.opencode/"*/sessions/*.jsonl 2>/dev/null | head -n1)
       if [ -n "$session_file" ] && [ -f "$session_file" ]; then
         echo "$session_file"
         return 0
@@ -72,26 +73,14 @@ get_session() {
 
 # Parse OpenCode state
 get_state() {
-  local session_file="$1"
-
-  if [ ! -f "$session_file" ]; then
-    echo "none"
-    return 0
-  fi
-
-  # Use jq if available
-  if command -v jq >/dev/null 2>&1; then
-    _opencode_get_state_jq "$session_file"
-  else
-    _opencode_get_state_grep "$session_file"
-  fi
+  session_state "$1" _opencode_get_state_jq _opencode_get_state_grep
 }
 
 _opencode_get_state_jq() {
   local session_file="$1"
   local last_msg
 
-  # One jq pass for role + stop reason (was three jq forks)
+  # One jq pass for role + stop reason
   last_msg=$(tail -n "$SESSION_TAIL_LINES" "$session_file" 2>/dev/null | jq -rs '
     [.[] | select(.role != null or .type == "message")]
     | sort_by(.timestamp // .created_at // "")

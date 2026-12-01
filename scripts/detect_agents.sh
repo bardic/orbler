@@ -20,13 +20,9 @@ if [ -z "$PANE_ID" ]; then
   exit 0
 fi
 
-# Get all PIDs in the pane's process tree.
-#
-# Takes a single `ps` snapshot of the whole process table and walks it in
-# bash, instead of forking one `pgrep`/`ps` call per descendant — that
-# recursive-fork approach costs O(processes in tree) forks per invocation,
-# which adds up fast since this script runs on every focus change and every
-# watcher poll, for every pane.
+# Get all PIDs in the pane's process tree, from ONE `ps` snapshot walked in
+# bash (not a fork per descendant: this runs for every pane on every
+# watcher poll and focus change).
 get_pane_pids() {
   local pane_pid
   pane_pid=$(tmux display-message -p -t "$PANE_ID" '#{pane_pid}' 2>/dev/null)
@@ -34,9 +30,7 @@ get_pane_pids() {
     return
   fi
 
-  # Plain indexed arrays, not associative arrays: macOS's default
-  # `/usr/bin/env bash` is still 3.2 (no `local -A` support) unless the
-  # user has put a newer bash earlier on PATH.
+  # Indexed arrays only: bash-3.2-safe (see lib.sh)
   local all_pids=() all_ppids=()
   local pid ppid
   while read -r pid ppid; do
@@ -59,59 +53,42 @@ get_pane_pids() {
   printf '%s\n' "${result[@]}" | sort -un
 }
 
-# Load agent modules and detect
+# The module contract (agents/template.sh)
+MODULE_FUNCS="detect get_session get_state get_name get_detail"
+
 main() {
-  local pids
+  local pids module agent_name session state detail
   pids=$(get_pane_pids)
-  if [ -z "$pids" ]; then
-    return
-  fi
-  
-  # Iterate through available agent modules
+  [ -z "$pids" ] && return
+
   for module in "$AGENTS_DIR"/*.sh; do
-    [ ! -f "$module" ] && continue
-    [[ "$(basename "$module")" == "template.sh" ]] && continue
-    
-    # Source the module (and drop the previous module's optional hooks so
-    # one agent's get_detail never leaks into the next)
-    unset -f get_detail 2>/dev/null || true
+    [ "$(basename "$module")" = "template.sh" ] && continue
+
+    # Modules share this shell: drop the previous module's functions so a
+    # missing one can't silently run another agent's
+    # shellcheck disable=SC2086  # word-split the list
+    unset -f $MODULE_FUNCS
     # shellcheck source=/dev/null  # modules are discovered at runtime
     source "$module"
-    
-    # Check if this agent type is detectable
-    if type detect >/dev/null 2>&1; then
-      if detect "$pids"; then
-        local agent_name session state
-        agent_name=$(get_name 2>/dev/null || echo "unknown")
-        
-        if type get_session >/dev/null 2>&1; then
-          session=$(get_session "$pids" 2>/dev/null || echo "")
-        else
-          session=""
-        fi
-        
-        if [ -n "$session" ] && type get_state >/dev/null 2>&1; then
-          # PANE_ID is passed as an optional 2nd arg — modules that need
-          # to inspect the pane's actual rendered screen (e.g. to catch
-          # background shells with no session-log signal) can use it;
-          # others just ignore it.
-          state=$(get_state "$session" "$PANE_ID" 2>/dev/null || echo "none")
-        else
-          state="none"
-        fi
-        
-        # Optional 4th field: module-provided detail (e.g. "+2 subagents"),
-        # only computed when the caller asks (ORBLER_DETAIL=1, the HUD) —
-        # the watcher polls every pane every few seconds and doesn't need it.
-        local detail=""
-        if [ "${ORBLER_DETAIL:-0}" = "1" ] && [ -n "$session" ] && type get_detail >/dev/null 2>&1; then
-          detail=$(get_detail "$session" "$PANE_ID" 2>/dev/null || true)
-          detail="${detail//:/ }"
-        fi
+    detect "$pids" 2>/dev/null || continue  # also skips a module without detect
 
-        echo "${agent_name}:${session}:${state}${detail:+:$detail}"
+    agent_name=$(get_name 2>/dev/null || echo "unknown")
+    session=$(get_session "$pids" 2>/dev/null || true)
+    state="none"
+    detail=""
+    if [ -n "$session" ]; then
+      # The pane id lets a module read the rendered screen (e.g. Claude
+      # Code's "N shells still running" footer)
+      state=$(get_state "$session" "$PANE_ID" 2>/dev/null || echo "none")
+      # Optional detail (e.g. "+2 subagents"), only when the caller asks
+      # (ORBLER_DETAIL=1, the HUD): the watcher doesn't need it
+      if [ "${ORBLER_DETAIL:-0}" = "1" ] && type get_detail >/dev/null 2>&1; then
+        detail=$(get_detail "$session" "$PANE_ID" 2>/dev/null || true)
+        detail="${detail//:/ }"
       fi
     fi
+
+    echo "${agent_name}:${session}:${state}${detail:+:$detail}"
   done
 }
 

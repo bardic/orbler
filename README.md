@@ -71,8 +71,14 @@ Uses fzf; without fzf (or with `@pi_hud_mode menu`) it's a native tmux menu.
 
 ### Grid — `prefix + A`
 
-A full-screen popup tiling a live, read-only snapshot of every agent pane.
-`q` closes it. Needs `python3`.
+A popup tiling a live, read-only view of every agent pane, most urgent
+first, in colour, each in a box whose border and title show its state.
+`1`-`9` jump to that cell's pane, `q` closes it. Needs `python3`.
+
+Colours follow your tmux theme: error, idle and background use
+`@pi_window_bg_<state>` (the window-tab tints), thinking and working use
+`pane-active-border-style`, no-state cells use `pane-border-style` and the
+footer uses `status-style`.
 
 ### Window tabs
 
@@ -123,7 +129,7 @@ All optional; set them in `~/.tmux.conf` before the plugin loads.
 | `@pi_window_bg_background` | `#83a598` | tab colour: background work running |
 | `@pi_orb_symbol_<state>` | see [table](#orbler) | orbs, HUD and grid; `<state>` is `thinking`, `working`, `background`, `idle`, `error` or `none` (default ⚪) |
 | `@pi_state_symbol_<state>` | same as the orbs | `#{@pi_state_symbol}` in the status line; `none` shows nothing |
-| `@omp_stale_after` | `30` | omp only: seconds before a busy state file counts as stale, used only where omp's process can't be checked |
+| `@omp_stale_after` | `30` | omp only: seconds before a busy state file counts as stale (only where omp's process can't be checked) |
 
 **Styling.** Popups and menus follow tmux's own `popup-style`,
 `popup-border-style`, `menu-style`, `menu-selected-style` and
@@ -202,7 +208,7 @@ don't interfere.
 ```
 orbler.tmux          entry point: defaults, hooks, keys, starts the watcher
 scripts/lib.sh       shared defaults, state rules and helpers
-scripts/             watcher, HUD, grid, per-pane detection
+scripts/             watcher, HUD, grid (pi_grid.py), per-pane detection
 agents/*.sh          one module per agent (template.sh to start a new one)
 hooks/omp-state.ts   the omp hook (+ its pure reducer)
 bin/                 install / uninstall
@@ -210,12 +216,16 @@ docs/design/         design notes
 ```
 
 To add an agent, copy `agents/template.sh`, implement `detect`,
-`get_session`, `get_state`, `get_name` (and optionally `get_detail`), and
-try it with `scripts/detect_agents.sh <pane_id>`.
+`get_session`, `get_state`, `get_name` (and optionally `get_detail`) using
+the helpers in `scripts/lib.sh`, and try it with
+`scripts/detect_agents.sh <pane_id>`. `scripts/pi_hud.sh` prints what the
+HUD sees.
 
 ```bash
 ./lint.sh                     # bash -n + shellcheck, tsc --strict (omp hook), python syntax
 tests/test_agent_modules.sh   # agent modules + omp reducer (bun, or omp's embedded bun)
 ```
+
+See [CHANGELOG.md](CHANGELOG.md) for releases.
 
 [Unlicense](UNLICENSE) (public domain) — do what you want.

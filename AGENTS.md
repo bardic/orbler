@@ -15,7 +15,8 @@
 ## Conventions
 
 - Defaults, state rules and helpers live in `scripts/lib.sh` — use them, don't re-declare. A new default goes there, in `orbler.tmux`'s `set -goq` block, and in README's Configuration table.
-- Agent modules stay bash-3.2-safe (no associative arrays); see `agents/template.sh` for the contract.
+- Agent modules stay bash-3.2-safe (no associative arrays) and prefix private helpers `_<agent>_` (all modules are sourced into one shell); see `agents/template.sh` for the contract and the `lib.sh` helpers they get (`session_state`, `newest_jsonl`, `pid_*`).
+- `scripts/pi_hud.sh` is the one agent scan (parallel, urgency-sorted); the HUD, menu and grid all read it.
 - The omp hook's design and the live-probe findings: `docs/design/omp-2-design.md` (§0).
 
 ## Check

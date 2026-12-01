@@ -5,9 +5,11 @@
 #
 # Modules are sourced by scripts/detect_agents.sh with scripts/lib.sh
 # already loaded, so its helpers are available: pid_argv0_is,
-# pid_env_var, pid_cwd, pid_cmdline, pid_ppid, format_subagent_count,
-# and the constants SESSION_TAIL_LINES / SUBAGENT_STALE_SEC.
-# Keep modules bash-3.2-safe (no associative arrays).
+# pid_env_var, pid_cwd, pid_cmdline, pid_ppid, newest_jsonl,
+# session_state, format_subagent_count, has_cmd, and the constants
+# SESSION_TAIL_LINES / SUBAGENT_STALE_SEC.
+# Keep modules bash-3.2-safe (no associative arrays), and prefix private
+# helpers with _<name>_: every module is sourced into the same shell.
 #
 
 # Detect if this agent is running in the given process tree
@@ -35,6 +37,7 @@ get_session() {
 #       modules that need the pane's rendered screen)
 # Output: thinking | working | background | idle | error | none
 #   (background = the turn ended but work it started is still running)
+# For a JSONL session: session_state "$1" _my_agent_state_jq _my_agent_state_grep
 get_state() {
   echo "none"
 }

@@ -9,10 +9,6 @@
 # omp's worker children (cli.js __omp_worker_*) never match.
 #
 
-# @omp_stale_after default: seconds a busy sidecar may go unwritten before
-# it's treated as stale — only used when the writer's cmdline is unreadable
-OMP_DEFAULT_STALE_AFTER=30
-
 # Absolute state dir (mirrors pi's PI_CODING_AGENT_DIR env override)
 omp_state_dir() {
   echo "${OMP_AGENT_DIR:-$HOME/.omp/agent}/state"
@@ -65,7 +61,7 @@ detect() {
 # "active": false sidecar as active.
 _omp_field() {
   local file="$1" field="$2" value=""
-  if command -v jq >/dev/null 2>&1; then
+  if has_cmd jq; then
     value=$(jq -r --arg f "$field" 'if has($f) then .[$f] else empty end' "$file" 2>/dev/null || true)
   else
     value=$(grep -o "\"$field\"[[:space:]]*:[[:space:]]*[^,}]*" "$file" 2>/dev/null | head -n1 | sed -E 's/^.*:[[:space:]]*"?([^",}]*).*/\1/')
@@ -133,7 +129,7 @@ _omp_running_subagents() {
   done
   [ "${#files[@]}" -eq 0 ] && { echo 0; return 0; }
 
-  if command -v jq >/dev/null 2>&1; then
+  if has_cmd jq; then
     jq -r --arg sid "$sid" --argjson pid "$pid" --argjson cut "$cutoff" '
       select(.parentSessionId == $sid and .pid == $pid
              and (.state == "thinking" or .state == "working")
@@ -179,7 +175,7 @@ get_session() {
 }
 
 # Parse the agent's state from its sidecar; validates writer liveness.
-# Args: $1 = sidecar path, $2 = pane id (unused — no screen scraping in v1)
+# Args: $1 = sidecar path ($2, the pane id, is unused)
 # Output: thinking | working | idle | background | error | none
 get_state() {
   local session_file="$1"
@@ -228,7 +224,7 @@ get_state() {
   # cmdline unreadable (blind env): TTL fallback — but never expire a live
   # idle session, which legitimately stops writing.
   if [ "$state" != "idle" ] && [ -n "$ts" ] && [ "$ts" -eq "$ts" ] 2>/dev/null; then
-    stale=$(tmux_get "@omp_stale_after" "$OMP_DEFAULT_STALE_AFTER")
+    stale=$(tmux_get "@omp_stale_after" "$ORBLER_DEFAULT_OMP_STALE_AFTER")
     now=$(date +%s)
     if [ $((now - ts)) -gt "$stale" ] 2>/dev/null; then
       echo "none"; return 0

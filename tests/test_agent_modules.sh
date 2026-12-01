@@ -1,23 +1,23 @@
 #!/usr/bin/env bash
 #
-# test_agent_modules.sh — minimal test suite for agent modules
+# test_agent_modules.sh — agent module tests
 #
-# Validates the agent module interface contract and parses sample
-# session JSONL files against expected states.
+# Checks every module's interface contract, parses fixture sessions
+# against expected states, and runs the omp reducer tests (bun).
+# Static checks (shellcheck etc.) are in lint.sh.
 #
-# Usage: tests/test_agent_modules.sh [--verbose]
+# Usage: tests/test_agent_modules.sh
 #
 set -uo pipefail
 
 CURRENT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(cd "$CURRENT_DIR/.." && pwd)"
 AGENTS_DIR="$PROJECT_DIR/agents"
-TMP_SESSIONS_DIR="$PROJECT_DIR/tests/tmp_sessions"
-TMP_OMP_DIR="$PROJECT_DIR/tests/tmp_omp"
+TMP_DIR=$(mktemp -d -t orbler-tests-XXXXXX)
+TMP_SESSIONS_DIR="$TMP_DIR/sessions"
+TMP_OMP_DIR="$TMP_DIR/omp"
 
-# Modules receive the same environment detect_agents.sh provides: lib.sh
-# must be loaded first (pid_cmdline/pid_ppid/tmux_get etc. live there).
-# shellcheck source=./scripts/lib.sh
+# Modules get the environment detect_agents.sh provides: lib.sh first
 # shellcheck source=../scripts/lib.sh
 source "$PROJECT_DIR/scripts/lib.sh"
 TOTAL=0
@@ -80,7 +80,6 @@ JSON
 }
 
 setup_fixtures() {
-  rm -rf "$TMP_SESSIONS_DIR"
   mkdir -p "$TMP_SESSIONS_DIR"
 
   fixtures_pi_complete  > "$TMP_SESSIONS_DIR/pi_complete.jsonl"
@@ -170,175 +169,87 @@ teardown_fixtures() {
     kill "$ALIVE_OMP_PID" 2>/dev/null || true
     ALIVE_OMP_PID=""
   fi
-  rm -rf "$TMP_SESSIONS_DIR" "$TMP_OMP_DIR"
+  rm -rf "$TMP_DIR"
 }
 
 # ── Test Cases ───────────────────────────────────────────────────
 
 test_interface_functions_exist() {
-  local module="$1"
+  local module="$1" fn
   for fn in detect get_session get_state get_name; do
-    TOTAL=$((TOTAL + 1))
-    if type "$fn" >/dev/null 2>&1; then
-      pass "$module: function $fn exists"
-    else
-      fail "$module: function $fn MISSING"
-    fi
+    check_eq "$module: defines $fn" yes "$(type "$fn" >/dev/null 2>&1 && echo yes || echo no)"
   done
 }
 
 test_get_name_returns_non_empty() {
   local module="$1"
-  TOTAL=$((TOTAL + 1))
-  local name
-  name=$(get_name 2>/dev/null)
-  if [ -n "$name" ]; then
-    pass "$module: get_name returns '$name'"
-  else
-    fail "$module: get_name returned empty"
-  fi
+  check_eq "$module: get_name is non-empty" yes "$([ -n "$(get_name 2>/dev/null)" ] && echo yes || echo no)"
 }
 
-test_detect_returns_valid_exit() {
+test_detect_empty_pid_list() {
   local module="$1"
-  TOTAL=$((TOTAL + 1))
-  # detect is called with an empty pid list — should return 1 (not found)
-  if detect "" >/dev/null 2>&1; then
-    # If detect returns 0 with empty pids, that's a false positive — warn
-    fail "$module: detect() returned 0 on empty pid list (false positive)"
-  else
-    pass "$module: detect() correctly returns 1 on empty pid list"
-  fi
+  check_eq "$module: detect finds nothing in an empty pid list" no \
+    "$(detect "" >/dev/null 2>&1 && echo yes || echo no)"
 }
 
 test_get_state_with_missing_file() {
   local module="$1"
-  TOTAL=$((TOTAL + 1))
-  local state
-  state=$(get_session "/nonexistent/path/to/session.jsonl" 2>/dev/null || true)
-  # get_session may fail; get_state is tested separately
-  if [ -z "$state" ]; then
-    pass "$module: get_session handles missing file gracefully"
-  fi
+  check_eq "$module: get_state(missing file) -> none" none \
+    "$(get_state "/nonexistent/session.jsonl" 2>/dev/null)"
 }
 
 test_pi_state_parsing() {
-  local session="$TMP_SESSIONS_DIR/pi_complete.jsonl"
-  [ ! -f "$session" ] && return
-
-  TOTAL=$((TOTAL + 1))
-  local state
-  state=$(get_state "$session" 2>/dev/null)
-  if [ "$state" = "idle" ]; then
-    pass "pi:get_state(complete) -> idle"
-  else
-    fail "pi:get_state(complete) expected 'idle', got '$state'"
-  fi
-
-  TOTAL=$((TOTAL + 1))
-  state=$(get_state "$TMP_SESSIONS_DIR/pi_working.jsonl" 2>/dev/null)
-  if [ "$state" = "working" ]; then
-    pass "pi:get_state(working) -> working"
-  else
-    fail "pi:get_state(working) expected 'working', got '$state'"
-  fi
-
-  TOTAL=$((TOTAL + 1))
-  state=$(get_state "$TMP_SESSIONS_DIR/pi_thinking.jsonl" 2>/dev/null)
-  if [ "$state" = "thinking" ]; then
-    pass "pi:get_state(thinking) -> thinking"
-  else
-    fail "pi:get_state(thinking) expected 'thinking', got '$state'"
-  fi
-
-  TOTAL=$((TOTAL + 1))
-  state=$(get_state "$TMP_SESSIONS_DIR/pi_error.jsonl" 2>/dev/null)
-  if [ "$state" = "error" ]; then
-    pass "pi:get_state(error) -> error"
-  else
-    fail "pi:get_state(error) expected 'error', got '$state'"
-  fi
+  local s
+  for s in complete:idle working:working thinking:thinking error:error; do
+    check_eq "pi:get_state(${s%%:*}) -> ${s#*:}" "${s#*:}" \
+      "$(get_state "$TMP_SESSIONS_DIR/pi_${s%%:*}.jsonl" 2>/dev/null)"
+    check_eq "pi:grep fallback(${s%%:*}) -> ${s#*:}" "${s#*:}" \
+      "$(_pi_state_grep "$TMP_SESSIONS_DIR/pi_${s%%:*}.jsonl" 2>/dev/null)"
+  done
 }
 
 # ── omp tests ────────────────────────────────────────────────────
 
 test_omp_detect() {
   [ -z "$ALIVE_OMP_PID" ] && return 0
-
-  TOTAL=$((TOTAL + 1))
-  if detect "$ALIVE_OMP_PID" >/dev/null 2>&1; then
-    pass "omp:detect finds omp-shaped pid"
-  else
-    fail "omp:detect missed omp-shaped pid"
-  fi
-
-  TOTAL=$((TOTAL + 1))
-  if detect "$$" >/dev/null 2>&1; then
-    fail "omp:detect false positive on non-omp pid"
-  else
-    pass "omp:detect rejects non-omp pid"
-  fi
+  check_eq "omp:detect finds omp-shaped pid" yes \
+    "$(detect "$ALIVE_OMP_PID" >/dev/null 2>&1 && echo yes || echo no)"
+  check_eq "omp:detect rejects non-omp pid" no \
+    "$(detect "$$" >/dev/null 2>&1 && echo yes || echo no)"
 }
 
 test_omp_state_parsing() {
+  # shellcheck disable=SC2034  # read by omp_state_dir() in agents/omp.sh
   OMP_AGENT_DIR="$TMP_OMP_DIR"
+  local d="$TMP_OMP_DIR/state" s
 
   # Live-writer path (needs the omp-shaped process)
   if [ -z "$ALIVE_OMP_PID" ]; then
     echo "    note: omp-shaped process unavailable — live-pid parse tests skipped"
   else
-    local state
-    state=$(get_state "$TMP_OMP_DIR/state/omp-thinking.json" 2>/dev/null)
-    TOTAL=$((TOTAL + 1))
-    if [ "$state" = "thinking" ]; then
-      pass "omp:get_state(thinking) -> thinking"
-    else
-      fail "omp:get_state(thinking) expected 'thinking', got '$state'"
-    fi
-
-    state=$(get_state "$TMP_OMP_DIR/state/omp-working.json" 2>/dev/null)
-    TOTAL=$((TOTAL + 1))
-    if [ "$state" = "working" ]; then
-      pass "omp:get_state(working) -> working"
-    else
-      fail "omp:get_state(working) expected 'working', got '$state'"
-    fi
-
-    state=$(get_state "$TMP_OMP_DIR/state/omp-idle.json" 2>/dev/null)
-    TOTAL=$((TOTAL + 1))
-    if [ "$state" = "idle" ]; then
-      pass "omp:get_state(idle) -> idle"
-    else
-      fail "omp:get_state(idle) expected 'idle', got '$state'"
-    fi
+    for s in thinking working idle; do
+      check_eq "omp:get_state($s) -> $s" "$s" "$(get_state "$d/omp-$s.json" 2>/dev/null)"
+    done
   fi
 
-  # Crash guard: dead writer pid → none (ghost-orb protection)
-  state=$(get_state "$TMP_OMP_DIR/state/omp-dead.json" 2>/dev/null)
-  TOTAL=$((TOTAL + 1))
-  if [ "$state" = "none" ]; then
-    pass "omp:get_state(dead pid) -> none"
-  else
-    fail "omp:get_state(dead pid) expected 'none', got '$state'"
-  fi
+  # Crash guard (dead writer), pid-reuse guard (alive but not omp), missing file
+  check_eq "omp:get_state(dead pid) -> none" none "$(get_state "$d/omp-dead.json" 2>/dev/null)"
+  check_eq "omp:get_state(reused pid) -> none" none "$(get_state "$d/omp-reuse.json" 2>/dev/null)"
+  check_eq "omp:get_state(missing file) -> none" none "$(get_state "$d/does_not_exist.json" 2>/dev/null)"
+}
 
-  # Pid-reuse guard: alive pid that is not omp → none
-  state=$(get_state "$TMP_OMP_DIR/state/omp-reuse.json" 2>/dev/null)
-  TOTAL=$((TOTAL + 1))
-  if [ "$state" = "none" ]; then
-    pass "omp:get_state(reused pid) -> none"
-  else
-    fail "omp:get_state(reused pid) expected 'none', got '$state'"
-  fi
+test_omp_session_resolution() {
+  [ -z "$ALIVE_OMP_PID" ] && return 0
+  # shellcheck disable=SC2034  # read by omp_state_dir() in agents/omp.sh
+  OMP_AGENT_DIR="$TMP_OMP_DIR"
+  local d="$TMP_OMP_DIR/state"
 
-  # Missing file → none
-  state=$(get_state "$TMP_OMP_DIR/state/does_not_exist.json" 2>/dev/null)
-  TOTAL=$((TOTAL + 1))
-  if [ "$state" = "none" ]; then
-    pass "omp:get_state(missing file) -> none"
-  else
-    fail "omp:get_state(missing file) expected 'none', got '$state'"
-  fi
+  check_eq "omp:resolution prefers active over newer-inactive" \
+    "$d/omp-pair_active.json" "$(_omp_resolve_sidecar "$ALIVE_OMP_PID" "$d" 2>/dev/null)"
+  check_eq "omp:resolution ignores other pids" \
+    "" "$(_omp_resolve_sidecar 123456 "$d" 2>/dev/null)"
+  check_eq "omp:get_session resolves pane session" \
+    "$d/omp-pair_active.json" "$(get_session "$ALIVE_OMP_PID" 2>/dev/null)"
 }
 
 test_omp_subagents() {
@@ -367,40 +278,6 @@ test_omp_subagents() {
   check_eq "omp:idle once subagents finish" idle "$(get_state "$d/omp-root.json")"
 }
 
-test_omp_session_resolution() {
-  [ -z "$ALIVE_OMP_PID" ] && return 0
-  # shellcheck disable=SC2034  # read by omp_state_dir() in agents/omp.sh
-  OMP_AGENT_DIR="$TMP_OMP_DIR"
-
-  # Active (older) must beat inactive (newer) for the same root pid
-  local picked
-  picked=$(_omp_resolve_sidecar "$ALIVE_OMP_PID" "$TMP_OMP_DIR/state" 2>/dev/null)
-  TOTAL=$((TOTAL + 1))
-  if [ "$picked" = "$TMP_OMP_DIR/state/omp-pair_active.json" ]; then
-    pass "omp:resolution prefers active over newer-inactive"
-  else
-    fail "omp:resolution expected omp-pair_active.json, got '$picked'"
-  fi
-
-  # Unrelated pid must not resolve anything
-  picked=$(_omp_resolve_sidecar "123456" "$TMP_OMP_DIR/state" 2>/dev/null)
-  TOTAL=$((TOTAL + 1))
-  if [ -z "$picked" ]; then
-    pass "omp:resolution ignores other pids"
-  else
-    fail "omp:resolution matched a wrong pid: '$picked'"
-  fi
-
-  # get_session resolves the pane's omp to the same sidecar
-  picked=$(get_session "$ALIVE_OMP_PID" 2>/dev/null)
-  TOTAL=$((TOTAL + 1))
-  if [ "$picked" = "$TMP_OMP_DIR/state/omp-pair_active.json" ]; then
-    pass "omp:get_session resolves pane session"
-  else
-    fail "omp:get_session expected omp-pair_active.json, got '$picked'"
-  fi
-}
-
 test_claude_subagents() {
   # Claude Code writes <session>/subagents/agent-<id>.{jsonl,meta.json};
   # meta gains "finished":true on completion (absent while running).
@@ -425,43 +302,6 @@ test_claude_subagents() {
   check_eq "claude: counts only running, non-stale subagents" "+1 subagent" "$(claude_fn get_detail "$sess")"
 }
 
-test_detect_agents_script() {
-  TOTAL=$((TOTAL + 1))
-  local script="$PROJECT_DIR/scripts/detect_agents.sh"
-  if [ -x "$script" ] || [ -f "$script" ]; then
-    # Shellcheck the script if available
-    if command -v shellcheck >/dev/null 2>&1; then
-      if shellcheck -x "$script" --exclude SC1091,SC2162,SC2001,SC2016,SC2034,SC2012 >/dev/null 2>&1; then
-        pass "detect_agents.sh passes shellcheck"
-      else
-        fail "detect_agents.sh has shellcheck issues"
-      fi
-    else
-      pass "detect_agents.sh exists (shellcheck skipped — not installed)"
-    fi
-  else
-    fail "detect_agents.sh missing or not readable"
-  fi
-}
-
-test_pi_state_script() {
-  TOTAL=$((TOTAL + 1))
-  local script="$PROJECT_DIR/scripts/pi_state.sh"
-  if [ -x "$script" ] || [ -f "$script" ]; then
-    if command -v shellcheck >/dev/null 2>&1; then
-      if shellcheck "$script" >/dev/null 2>&1; then
-        pass "pi_state.sh passes shellcheck"
-      else
-        fail "pi_state.sh has shellcheck issues"
-      fi
-    else
-      pass "pi_state.sh exists (shellcheck skipped — not installed)"
-    fi
-  else
-    fail "pi_state.sh missing or not readable"
-  fi
-}
-
 # ── Test Runner ──────────────────────────────────────────────────
 
 run_module_tests() {
@@ -471,31 +311,26 @@ run_module_tests() {
 
   echo "── Testing $module_name ──"
 
-  # Source the module (clears previous fn defs)
+  # Drop the previous module's functions, as detect_agents.sh does
+  unset -f detect get_session get_state get_name get_detail
   # shellcheck source=/dev/null
   source "$module_file"
 
   test_interface_functions_exist "$module_name"
   test_get_name_returns_non_empty "$module_name"
-  test_detect_returns_valid_exit "$module_name"
+  test_detect_empty_pid_list "$module_name"
   test_get_state_with_missing_file "$module_name"
 
-  # Pi-specific state parsing tests
-  if [ "$module_name" = "pi" ]; then
-    test_pi_state_parsing
-  fi
-
-  if [ "$module_name" = "claude" ]; then
-    test_claude_subagents
-  fi
-
-  # omp-specific tests (detect, state parsing, session resolution)
-  if [ "$module_name" = "omp" ]; then
-    test_omp_detect
-    test_omp_state_parsing
-    test_omp_session_resolution
-    test_omp_subagents
-  fi
+  case "$module_name" in
+    pi)     test_pi_state_parsing ;;
+    claude) test_claude_subagents ;;
+    omp)
+      test_omp_detect
+      test_omp_state_parsing
+      test_omp_session_resolution
+      test_omp_subagents
+      ;;
+  esac
 }
 
 # ── Main ─────────────────────────────────────────────────────────
@@ -505,11 +340,8 @@ main() {
   echo "project: $PROJECT_DIR"
   echo ""
 
-  command -v shellcheck >/dev/null 2>&1 || \
-    echo "note: shellcheck not found — shellcheck tests skipped"
-  echo ""
-
   setup_fixtures
+  trap teardown_fixtures EXIT
 
   # Test agent modules
   for module in "$AGENTS_DIR"/*.sh; do
@@ -518,31 +350,21 @@ main() {
     run_module_tests "$module"
   done
 
-  # omp state-machine reducer — pure TS, runs with bun, no omp needed
+  # omp state-machine reducer — pure TS, no omp needed. bun, or omp's
+  # embedded bun (BUN_BE_BUN=1 makes the omp binary act as plain bun)
   echo "── omp reducer (bun) ──"
-  TOTAL=$((TOTAL + 1))
-  # bun, or omp's embedded bun (omp is a bun-compiled binary;
-  # BUN_BE_BUN=1 makes it act as plain bun)
   local bun_cmd=()
-  if command -v bun >/dev/null 2>&1; then
+  if has_cmd bun; then
     bun_cmd=(bun run)
-  elif command -v omp >/dev/null 2>&1; then
+  elif has_cmd omp; then
     bun_cmd=(env BUN_BE_BUN=1 omp run)
   fi
   if [ "${#bun_cmd[@]}" -gt 0 ]; then
-    if "${bun_cmd[@]}" "$PROJECT_DIR/tests/test_omp_state_machine.ts" >/dev/null 2>&1; then
-      pass "omp reducer passes (${bun_cmd[*]})"
-    else
-      fail "omp reducer failed (${bun_cmd[*]})"
-    fi
+    check_eq "omp reducer passes (${bun_cmd[*]})" yes \
+      "$("${bun_cmd[@]}" "$PROJECT_DIR/tests/test_omp_state_machine.ts" >/dev/null 2>&1 && echo yes || echo no)"
   else
-    pass "omp reducer skipped (no bun or omp)"
+    echo "  - omp reducer (skipped: no bun or omp)"
   fi
-
-  # Test core scripts
-  echo "── Core scripts ──"
-  test_detect_agents_script
-  test_pi_state_script
 
   teardown_fixtures
 

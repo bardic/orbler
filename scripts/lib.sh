@@ -11,6 +11,8 @@
 # The constants below are used by the scripts that source this file.
 # shellcheck disable=SC2034
 
+ORBLER_VERSION=1.0.0
+
 # ── Defaults ─────────────────────────────────────────────────────────────────
 # Single source of truth. orbler.tmux seeds the @pi_* tmux options from these
 # (without overriding user values); scripts fall back to them when run
@@ -28,6 +30,7 @@ ORBLER_DEFAULT_WINDOW_BG_MODE=unseen
 ORBLER_DEFAULT_WINDOW_BG_ERROR="#fb4934"
 ORBLER_DEFAULT_WINDOW_BG_IDLE="#fabd2f"
 ORBLER_DEFAULT_WINDOW_BG_BACKGROUND="#83a598"
+ORBLER_DEFAULT_OMP_STALE_AFTER=30  # @omp_stale_after: seconds a busy omp state file may go unwritten
 
 # State symbols — defaults for both @pi_state_symbol_<state> (status text)
 # and @pi_orb_symbol_<state> (orbs, HUD, grid). Only "none" differs: the
@@ -48,6 +51,10 @@ SUBAGENT_STALE_SEC=1800
 # Files inside the per-server runtime dir (see orbler_runtime_dir)
 ORBLER_PID_FILE=watcher.pid
 ORBLER_STATES_FILE=states
+
+has_cmd() {
+  command -v "$1" >/dev/null 2>&1
+}
 
 # ── tmux ─────────────────────────────────────────────────────────────────────
 
@@ -146,6 +153,26 @@ format_subagent_count() {
     1) echo "+1 subagent" ;;
     *) echo "+$1 subagents" ;;
   esac
+}
+
+# ── Session files (agent modules) ────────────────────────────────────────────
+
+# Most recently modified *.jsonl in a directory (nothing if there is none)
+newest_jsonl() {
+  ls -t "$1"/*.jsonl 2>/dev/null | head -n1
+}
+
+# State from a session file: "none" if it's gone, else <jq_parser> when jq
+# is installed, <grep_parser> otherwise. Both get the file as $1.
+# Usage: session_state <file> <jq_parser> <grep_parser>
+session_state() {
+  if [ ! -f "$1" ]; then
+    echo none
+  elif has_cmd jq; then
+    "$2" "$1"
+  else
+    "$3" "$1"
+  fi
 }
 
 # ── Processes (Linux /proc, macOS ps/lsof fallback) ──────────────────────────
