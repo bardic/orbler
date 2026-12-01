@@ -1,36 +1,17 @@
 #!/usr/bin/env bash
 #
-# pi_state.sh — detect agent state for a given pane
-# Backwards-compatible wrapper for detect_agents.sh
+# pi_state.sh — state of the first agent in a pane
 #
 # Usage: pi_state.sh <pane_id>
-# Output: one of: thinking | working | idle | error | none
+# Output: thinking | working | background | idle | error | none
 #
 
 set -euo pipefail
 
 CURRENT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PANE_ID="${1:-}"
 
-if [ -z "$PANE_ID" ]; then
-  echo "none"
-  exit 0
-fi
+[ -z "${1:-}" ] && { echo none; exit 0; }
 
-# Use the new modular detection
-result=$("$CURRENT_DIR/detect_agents.sh" "$PANE_ID" 2>/dev/null || true)
-
-if [ -z "$result" ]; then
-  echo "none"
-  exit 0
-fi
-
-# Extract state from first agent found (for backwards compatibility)
-# Format: agent_name:session:state
-state=$(echo "$result" | head -n1 | cut -d: -f3)
-
-if [ -z "$state" ]; then
-  echo "none"
-else
-  echo "$state"
-fi
+# detect_agents.sh lines: agent:session:state[:detail]
+state=$("$CURRENT_DIR/detect_agents.sh" "$1" 2>/dev/null | head -n1 | cut -d: -f3 || true)
+echo "${state:-none}"

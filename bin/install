@@ -1,16 +1,36 @@
 #!/usr/bin/env bash
 #
-# TPM install hook for orbler
-# Runs automatically after plugin installation
+# orbler installer
 #
-# Also wires the omp state hook (probe-and-gate): only when omp is actually
+# Wires the omp state hook (probe-and-gate): only when omp is actually
 # installed, and only into omp's own agent dir. Everything written is
 # recorded in ~/.orbler/manifest.json for reversal via bin/uninstall.
+#
+# TPM has no install phase (it clones the plugin and runs *.tmux files), so
+# orbler.tmux runs this once, on the first load (no ~/.orbler/installed
+# marker yet). Afterwards run it by hand, e.g. after updating orbler or
+# installing omp: bin/install [--quiet]
 #
 
 set -euo pipefail
 
+QUIET=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -q|--quiet) QUIET=1 ;;
+    *) echo "usage: install [--quiet]" >&2; exit 2 ;;
+  esac
+  shift
+done
+# Quiet mode (the tmux reload path) drops informational output only; errors
+# still reach stderr.
+if [ "$QUIET" -eq 1 ]; then
+  exec 1>/dev/null
+fi
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+STATE_DIR="${ORBLER_STATE_DIR:-$HOME/.orbler}"
+mkdir -p "$STATE_DIR"
 PLUGIN_DIR="$(dirname "$SCRIPT_DIR")"
 
 echo "Installing orbler..."
@@ -18,9 +38,6 @@ echo "Installing orbler..."
 # Ensure all scripts are executable
 find "$PLUGIN_DIR/scripts" -name "*.sh" -type f -exec chmod +x {} \; 2>/dev/null || true
 find "$PLUGIN_DIR/agents" -name "*.sh" -type f -exec chmod +x {} \; 2>/dev/null || true
-
-# Create state directory if needed
-mkdir -p /tmp/orbler 2>/dev/null || true
 
 # Check for dependencies
 missing_deps=()
@@ -61,9 +78,7 @@ if command -v omp >/dev/null 2>&1; then
   fi
 
   # Record exactly what was written, for reversal.
-  manifest_dir="${ORBLER_STATE_DIR:-$HOME/.orbler}"
-  mkdir -p "$manifest_dir"
-  manifest="$manifest_dir/manifest.json"
+  manifest="$STATE_DIR/manifest.json"
   {
     printf '{\n'
     printf '  "plugin": "orbler",\n'
@@ -84,10 +99,13 @@ else
   echo "ℹ️  omp not detected — state hook not wired (no config touched)"
 fi
 
+# First-load marker: orbler.tmux only auto-runs this installer while it's absent
+date -u +%Y-%m-%dT%H:%M:%SZ > "$STATE_DIR/installed"
+
 echo "✅ orbler installed successfully!"
 echo ""
 echo "Next steps:"
-echo "1. Add to ~/.tmux.conf: set -g @plugin 'openbracket/orbler'"
+echo "1. Add to ~/.tmux.conf: set -g @plugin 'git@gitlab.com:openbracket/orbler.git'"
 echo "2. Reload: tmux source-file ~/.tmux.conf"
 echo "3. Install: prefix + I"
 echo ""

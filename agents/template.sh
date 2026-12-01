@@ -1,39 +1,52 @@
 #!/usr/bin/env bash
 #
 # Agent Module Template
-# Copy this file to agents/<name>.sh and implement the functions
+# Copy this file to agents/<name>.sh and implement the functions.
+#
+# Modules are sourced by scripts/detect_agents.sh with scripts/lib.sh
+# already loaded, so its helpers are available: pid_argv0_is,
+# pid_env_var, pid_cwd, pid_cmdline, pid_ppid, format_subagent_count,
+# and the constants SESSION_TAIL_LINES / SUBAGENT_STALE_SEC.
+# Keep modules bash-3.2-safe (no associative arrays).
 #
 
 # Detect if this agent is running in the given process tree
-# Args: $1 = space-separated list of PIDs to check
+# Args: $1 = newline-separated PIDs of the pane's process tree
 # Returns: 0 if agent found, 1 otherwise
 detect() {
-  local pids="$1"
-  # Implement agent-specific detection logic
+  local pids="$1" pid
+  while read -r pid; do
+    [ -z "$pid" ] && continue
+    pid_argv0_is "$pid" my-agent && return 0
+  done <<< "$pids"
   return 1
 }
 
 # Get the session file or identifier for this agent
-# Args: $1 = space-separated list of PIDs
-# Output: session file path or identifier
+# Args: $1 = newline-separated PIDs
+# Output: session file path or identifier (must not contain ':')
 # Returns: 0 if found, 1 otherwise
 get_session() {
-  local pids="$1"
-  # Implement agent-specific session lookup
   return 1
 }
 
-# Parse the agent's state from its session/file
-# Args: $1 = session file or identifier
-# Output: one of: thinking | working | idle | error | none
+# Parse the agent's state from its session
+# Args: $1 = session (from get_session), $2 = pane id (optional; for
+#       modules that need the pane's rendered screen)
+# Output: thinking | working | background | idle | error | none
+#   (background = the turn ended but work it started is still running)
 get_state() {
-  local session="$1"
-  # Implement agent-specific state parsing
   echo "none"
 }
 
-# Get a short display name for this agent
-# Output: agent name (e.g., "pi", "claude", "aider")
+# Short display name, e.g. "pi", "claude"
 get_name() {
   echo "unknown"
 }
+
+# OPTIONAL: extra text for the HUD row, e.g. "+2 subagents". Only called
+# by the HUD (ORBLER_DETAIL=1), never on the watcher's polls.
+# Args: $1 = session, $2 = pane id
+# get_detail() {
+#   format_subagent_count 0
+# }

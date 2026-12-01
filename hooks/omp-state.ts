@@ -44,6 +44,14 @@ export interface OmpSidecar {
   active: boolean;
   blocked: boolean;
   blockedBy: string | null;
+  /**
+   * Set on subagent (task) sessions: the session id of the session that
+   * spawned it. Subagents run in the same omp process (same pid) and fire
+   * their own session_start/agent_start/turn_*; they never fire
+   * session_shutdown, only agent_end when done. null = top-level session.
+   * Additive field — readers that ignore it keep working (version stays 1).
+   */
+  parentSessionId: string | null;
 }
 
 export interface Refinements {
@@ -57,6 +65,7 @@ export interface ReduceMeta {
   pid: number;
   cwd: string;
   refinements: Refinements;
+  parentSessionId?: string | null;
 }
 
 export interface ReducerState {
@@ -100,6 +109,7 @@ function makeSidecar(meta: ReduceMeta): OmpSidecar {
     active: true,
     blocked: false,
     blockedBy: null,
+    parentSessionId: meta.parentSessionId ?? null,
   };
 }
 
@@ -112,17 +122,32 @@ export function reduce(
   const { timestamp, sessionId, pid, cwd, refinements } = meta;
 
   // No sidecar yet and this event does not create one → stay empty.
-  if (file === null && event !== "session_start" && event !== "session_switch") {
+  // agent_start creates too: a finished subagent's sidecar is removed on
+  // agent_end, and omp can reactivate a subagent without a new
+  // session_start.
+  if (
+    file === null &&
+    event !== "session_start" &&
+    event !== "session_switch" &&
+    event !== "agent_start"
+  ) {
     return { file: null, inTurn, sweep: false };
   }
 
   if (file === null) {
     const base = makeSidecar(meta);
-    base.state = refinements.isIdle ? IDLE : WORKING;
+    base.state = event === "agent_start" ? WORKING : refinements.isIdle ? IDLE : WORKING;
     return { file: base, inTurn: false, sweep: event === "session_switch" };
   }
 
-  const next: OmpSidecar = { ...file, timestamp, sessionId, pid, cwd };
+  const next: OmpSidecar = {
+    ...file,
+    timestamp,
+    sessionId,
+    pid,
+    cwd,
+    parentSessionId: meta.parentSessionId ?? file.parentSessionId ?? null,
+  };
 
   switch (event) {
     case "session_start":
@@ -138,8 +163,15 @@ export function reduce(
       return { file: next, inTurn, sweep: true };
 
     case "session_shutdown":
-    case "session_stop":
       return { file: null, inTurn: false, sweep: false };
+
+    case "session_stop":
+      // The agent's RUN stopped (fires at the end of every prompt, followed
+      // by agent_end) — omp itself is still open. Observed with a live
+      // probe; it used to be treated like shutdown, deleting the sidecar
+      // and blanking the pane after every run.
+      next.state = IDLE;
+      return { file: next, inTurn: false, sweep: false };
 
     case "turn_start":
       next.state = THINKING;
@@ -175,11 +207,14 @@ export function reduce(
       return { file: next, inTurn, sweep: false };
 
     case "agent_start":
-      // Subagent running = pane busy.
+      // The agent loop started (for this session — top-level or subagent).
       next.state = WORKING;
       return { file: next, inTurn, sweep: false };
 
     case "agent_end":
+      // A subagent is finished at agent_end (it never gets
+      // session_shutdown) — drop its sidecar so it stops counting.
+      if (next.parentSessionId) return { file: null, inTurn: false, sweep: false };
       if (inTurn) next.state = THINKING;
       return { file: next, inTurn, sweep: false };
 
@@ -216,27 +251,64 @@ interface SessionCtx {
   isIdle?: () => boolean;
   hasPendingMessages?: () => boolean;
   cwd?: string;
-  sessionManager?: { getSessionId?: () => string };
+  sessionId?: string;
+  sessionFile?: string;
 }
 
-/** Sanitize the raw ctx payload into a safely-typed view. */
+/** Call an optional zero-arg method on obj, bound, never throwing. */
+function callStr(obj: unknown, method: string): string | undefined {
+  try {
+    const f = (obj as Record<string, unknown> | null)?.[method];
+    if (typeof f !== "function") return undefined;
+    const v = (f as () => unknown).call(obj);
+    return v === undefined || v === null ? undefined : String(v);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Sanitize the raw ctx payload into a safely-typed view.
+ *
+ * Methods are called BOUND to their owner: the old code pulled
+ * sessionManager.getSessionId off as a bare value (and then looked up
+ * `.getSessionId` on the function itself), so every session fell back to
+ * the process pid — the parent and all its subagents shared one sidecar
+ * and overwrote each other's state.
+ */
 function sessionOf(ctx: unknown): SessionCtx | null {
   if (typeof ctx !== "object" || ctx === null) return null;
   const o = ctx as Record<string, unknown>;
+  const sm = o.sessionManager;
   return {
-    isIdle: typeof o.isIdle === "function" ? (o.isIdle as () => boolean) : undefined,
+    isIdle:
+      typeof o.isIdle === "function"
+        ? () => Boolean((o.isIdle as () => unknown).call(o))
+        : undefined,
     hasPendingMessages:
       typeof o.hasPendingMessages === "function"
-        ? (o.hasPendingMessages as () => boolean)
+        ? () => Boolean((o.hasPendingMessages as () => unknown).call(o))
         : undefined,
     cwd: typeof o.cwd === "string" ? o.cwd : undefined,
-    sessionManager:
-      typeof o.sessionManager === "object" && o.sessionManager !== null
-        ? ((o.sessionManager as Record<string, unknown>).getSessionId as
-            | (() => string)
-            | undefined)
-        : undefined,
+    sessionId: callStr(sm, "getSessionId"),
+    sessionFile: callStr(sm, "getSessionFile"),
   };
+}
+
+/**
+ * A subagent's transcript lives inside its parent's session directory:
+ *   sessions/<cwd>/<ts>_<parentId>.jsonl            ← parent
+ *   sessions/<cwd>/<ts>_<parentId>/<TaskName>.jsonl ← subagent
+ * so the parent id is the "_<id>" suffix of the containing directory.
+ * Returns null for top-level sessions.
+ */
+export function parentSessionIdFromFile(sessionFile: string | undefined): string | null {
+  if (!sessionFile) return null;
+  const parts = sessionFile.split("/");
+  if (parts.length < 2) return null;
+  const dir = parts[parts.length - 2];
+  const m = /_([0-9a-fA-F]{8}-[0-9a-fA-F-]{27,})$/.exec(dir);
+  return m ? m[1] : null;
 }
 
 /** Full subscribed event surface (see omp hooks/extensions docs). */
@@ -290,11 +362,12 @@ export default function (pi: HookAPI) {
     join(process.env.HOME || ".", ".omp", "agent");
   const stateDir = join(agentDir, "state");
 
-  // Per-factory state: omp binds a fresh API per session, so a child/task
-  // session gets its own closure and its own sidecar. Module-level constants
-  // above stay shared, as documented by omp.
-  let reducerState: ReducerState = { file: null, inTurn: false };
-  let lastWritten = "";
+  // Reducer state PER SESSION. Subagent (task) sessions fire their events
+  // through the same process — keying by session id keeps their turns from
+  // clobbering the parent's state whether omp hands each session its own
+  // factory instance or shares one.
+  const reducers = new Map<string, ReducerState>();
+  const lastWritten = new Map<string, string>();
   let loggedError = false;
 
   const sidecarName = (sessionId: string) =>
@@ -308,28 +381,30 @@ export default function (pi: HookAPI) {
     }
   };
 
-  const persist = (file: OmpSidecar | null): void => {
+  // sessionId is passed explicitly: the old version looked up the file to
+  // delete from reducer state that the caller had ALREADY reset to null, so
+  // session_shutdown never removed anything.
+  const persist = (sessionId: string, file: OmpSidecar | null): void => {
     try {
       if (file === null) {
-        if (reducerState.file !== null) {
-          const name = sidecarName(reducerState.file.sessionId);
+        if (lastWritten.has(sessionId)) {
           try {
-            rmSync(join(stateDir, name));
+            rmSync(join(stateDir, sidecarName(sessionId)));
           } catch {
             /* already gone */
           }
         }
-        lastWritten = "";
+        lastWritten.delete(sessionId);
         return;
       }
       mkdirSync(stateDir, { recursive: true });
       const content = JSON.stringify(file, null, 2) + "\n";
-      if (content === lastWritten) return;
+      if (content === lastWritten.get(sessionId)) return;
       const target = join(stateDir, sidecarName(file.sessionId));
       const tmp = target + ".tmp";
       writeFileSync(tmp, content);
       renameSync(tmp, target);
-      lastWritten = content;
+      lastWritten.set(sessionId, content);
     } catch (err) {
       if (!loggedError) {
         console.error(`[orbler-omp] state write failed: ${err}`);
@@ -387,7 +462,9 @@ export default function (pi: HookAPI) {
           typeof data !== "object" ||
           data === null ||
           data.pid !== own.pid ||
-          data.active === false
+          data.active === false ||
+          // subagent sidecars belong to their parent, not to the switch
+          (typeof data.parentSessionId === "string" && data.parentSessionId !== "")
         ) {
           continue;
         }
@@ -407,29 +484,24 @@ export default function (pi: HookAPI) {
         if (event === "session_start") sweepDeadWriters();
 
         const s = sessionOf(ctx);
-        const isIdle = s !== null && s.isIdle ? Boolean(s.isIdle()) : false;
-        const hasPendingMessages =
-          s !== null && s.hasPendingMessages
-            ? Boolean(s.hasPendingMessages())
-            : false;
-        const getSessionId = s?.sessionManager?.getSessionId;
-        const sessionId =
-          typeof getSessionId === "function"
-            ? String(getSessionId())
-            : fallbackMeta().sessionId;
-        const cwd =
-          s && typeof s.cwd === "string" && s.cwd ? s.cwd : fallbackMeta().cwd;
+        const isIdle = s?.isIdle ? s.isIdle() : false;
+        const hasPendingMessages = s?.hasPendingMessages ? s.hasPendingMessages() : false;
+        const sessionId = s?.sessionId || fallbackMeta().sessionId;
+        const cwd = s?.cwd || fallbackMeta().cwd;
 
-        const result = reduce(reducerState, event, {
+        const prev = reducers.get(sessionId) ?? { file: null, inTurn: false };
+        const result = reduce(prev, event, {
           timestamp: Math.floor(Date.now() / 1000),
           sessionId,
           pid: process.pid,
           cwd,
           refinements: { isIdle, hasPendingMessages },
+          parentSessionId: parentSessionIdFromFile(s?.sessionFile),
         });
-        reducerState = { file: result.file, inTurn: result.inTurn };
+        if (result.file === null) reducers.delete(sessionId);
+        else reducers.set(sessionId, { file: result.file, inTurn: result.inTurn });
         if (result.sweep && result.file !== null) sweepSiblings(result.file);
-        persist(result.file);
+        persist(sessionId, result.file);
       } catch (err) {
         if (!loggedError) {
           console.error(`[orbler-omp] handler error: ${err}`);

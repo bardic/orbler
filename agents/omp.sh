@@ -9,6 +9,10 @@
 # omp's worker children (cli.js __omp_worker_*) never match.
 #
 
+# @omp_stale_after default: seconds a busy sidecar may go unwritten before
+# it's treated as stale — only used when the writer's cmdline is unreadable
+OMP_DEFAULT_STALE_AFTER=30
+
 # Absolute state dir (mirrors pi's PI_CODING_AGENT_DIR env override)
 omp_state_dir() {
   echo "${OMP_AGENT_DIR:-$HOME/.omp/agent}/state"
@@ -78,6 +82,9 @@ _omp_resolve_sidecar() {
     [ -f "$f" ] || continue
     fpid=$(_omp_field "$f" "pid")
     [ "$fpid" = "$root_pid" ] || continue
+    # Subagent (task) sessions share the root pid — never the pane's own
+    # session (they're counted by _omp_running_subagents instead)
+    _omp_is_subagent_sidecar "$f" && continue
     factive=$(_omp_field "$f" "active")
     [ -n "$factive" ] || factive="true"
     fts=$(_omp_field "$f" "timestamp")
@@ -93,6 +100,62 @@ _omp_resolve_sidecar() {
     fi
   done
   printf '%s' "$best"
+}
+
+# Subagent sidecars carry a non-null "parentSessionId" (see hooks/omp-state.ts)
+_omp_is_subagent_sidecar() {
+  local v
+  v=$(_omp_field "$1" "parentSessionId")
+  [ -n "$v" ] && [ "$v" != "null" ]
+}
+
+# Number of running subagents of the session whose sidecar is $1.
+#
+# omp subagents (task tool) run in the same process and write their own
+# sidecars with parentSessionId = the spawning session's id; the hook
+# removes a subagent's sidecar at its agent_end. So a busy sidecar pointing
+# at this session = a running subagent. Same-pid only (the pid is alive —
+# get_state checked), and a staleness cap (SUBAGENT_STALE_SEC) so a
+# subagent that died without agent_end can't pin the pane to "background"
+# forever.
+_omp_running_subagents() {
+  local sidecar="$1" state_dir sid pid cutoff
+  state_dir=$(dirname "$sidecar")
+  sid=$(_omp_field "$sidecar" "sessionId")
+  pid=$(_omp_field "$sidecar" "pid")
+  [ -n "$sid" ] && [ -n "$pid" ] || { echo 0; return 0; }
+  cutoff=$(( $(date +%s) - SUBAGENT_STALE_SEC ))
+
+  local files=()
+  local f
+  for f in "$state_dir"/omp-*.json; do
+    [ -f "$f" ] && [ "$f" != "$sidecar" ] && files+=("$f")
+  done
+  [ "${#files[@]}" -eq 0 ] && { echo 0; return 0; }
+
+  if command -v jq >/dev/null 2>&1; then
+    jq -r --arg sid "$sid" --argjson pid "$pid" --argjson cut "$cutoff" '
+      select(.parentSessionId == $sid and .pid == $pid
+             and (.state == "thinking" or .state == "working")
+             and (.timestamp // 0) >= $cut) | 1' "${files[@]}" 2>/dev/null | grep -c . || true
+  else
+    local n=0 st ts
+    for f in "${files[@]}"; do
+      [ "$(_omp_field "$f" "parentSessionId")" = "$sid" ] || continue
+      [ "$(_omp_field "$f" "pid")" = "$pid" ] || continue
+      st=$(_omp_field "$f" "state")
+      ts=$(_omp_field "$f" "timestamp")
+      case "$st" in thinking|working) ;; *) continue ;; esac
+      [ "${ts:-0}" -ge "$cutoff" ] 2>/dev/null || continue
+      n=$((n + 1))
+    done
+    echo "$n"
+  fi
+}
+
+# Optional module hook: HUD detail text (only with ORBLER_DETAIL=1)
+get_detail() {
+  format_subagent_count "$(_omp_running_subagents "$1")"
 }
 
 # Get the sidecar path for the pane's primary omp session
@@ -150,6 +213,11 @@ get_state() {
   cmdline=$(pid_cmdline "$pid" 2>/dev/null || true)
   if [ -n "$cmdline" ]; then
     if _is_omp_pid "$pid"; then
+      # Turn ended but subagents (task tool — always async in omp) are
+      # still running: not "done, waiting on you".
+      if [ "$state" = "idle" ] && [ "$(_omp_running_subagents "$session_file")" -gt 0 ]; then
+        state="background"
+      fi
       echo "$state"
     else
       echo "none"
@@ -160,7 +228,7 @@ get_state() {
   # cmdline unreadable (blind env): TTL fallback — but never expire a live
   # idle session, which legitimately stops writing.
   if [ "$state" != "idle" ] && [ -n "$ts" ] && [ "$ts" -eq "$ts" ] 2>/dev/null; then
-    stale=$(tmux_get "@omp_stale_after" "30")
+    stale=$(tmux_get "@omp_stale_after" "$OMP_DEFAULT_STALE_AFTER")
     now=$(date +%s)
     if [ $((now - ts)) -gt "$stale" ] 2>/dev/null; then
       echo "none"; return 0

@@ -14,16 +14,7 @@ detect() {
   while read -r pid; do
     [ -z "$pid" ] && continue
 
-    # Match the executable name (argv[0] basename), not the full
-    # cmdline: a substring grep over the whole command line matches any
-    # command that merely *mentions* "claude" (cat-ing a path, grepping
-    # logs, a directory named claude-code), producing phantom agents
-    # attributed to whatever Claude session happens to be newest.
-    local argv0
-    argv0=$(pid_argv0 "$pid" 2>/dev/null || true)
-    case "${argv0##*/}" in
-      claude|claude-code) return 0 ;;
-    esac
+    pid_argv0_is "$pid" claude claude-code && return 0
 
     # Check environment for Claude Code's entrypoint marker (Linux only)
     local env_str
@@ -75,7 +66,7 @@ get_session() {
     [ -z "$cwd" ] && continue
 
     local encoded_cwd project_dir
-    encoded_cwd=$(echo "$cwd" | sed 's/[^a-zA-Z0-9]/-/g')
+    encoded_cwd="${cwd//[^a-zA-Z0-9]/-}"
     project_dir="$HOME/.claude/projects/$encoded_cwd"
     [ -d "$project_dir" ] || continue
 
@@ -121,22 +112,62 @@ get_state() {
     state=$(_claude_get_state_grep "$session_file")
   fi
 
-  # A background shell (fire-and-forget bash command) has no pending
-  # tool_use in the transcript — the visible turn ends normally while it
-  # keeps running, so the log alone says "idle" even though work is still
-  # in flight. Claude Code prints "N shell(s) still running" in its own
-  # status line footer when that's the case; that's the only place this
-  # is currently observable, so check the pane's rendered screen for it.
-  if [ "$state" = "idle" ] && [ -n "$pane_id" ] && _claude_has_background_shell "$pane_id"; then
-    state="background"
+  # Background work the transcript can't see: the visible turn ends
+  # normally ("idle") while it keeps running, so report "background"
+  # instead — not "done, waiting on you".
+  #  1. Background subagents (Agent tool, run_in_background) — checked
+  #     first: it's a cheap file check.
+  #  2. Background shells — Claude Code prints "N shell(s) still running"
+  #     in its footer; that's the only place it's observable, so check the
+  #     pane's rendered screen.
+  if [ "$state" = "idle" ]; then
+    if [ "$(_claude_running_subagents "$session_file")" -gt 0 ]; then
+      state="background"
+    elif [ -n "$pane_id" ] && _claude_has_background_shell "$pane_id"; then
+      state="background"
+    fi
   fi
 
   echo "$state"
 }
 
+# Optional module hook: short extra text for the HUD row (only called when
+# ORBLER_DETAIL=1, i.e. by the HUD — not on every watcher poll).
+get_detail() {
+  format_subagent_count "$(_claude_running_subagents "$1")"
+}
+
+# Number of running subagents for a session.
+#
+# Claude Code writes each subagent's transcript to
+#   <session-id>/subagents/agent-<id>.jsonl
+# next to the session's own <session-id>.jsonl, plus agent-<id>.meta.json,
+# which gains "finished":true when the subagent completes (the key is
+# absent while it runs). The mtime guard (SUBAGENT_STALE_SEC) keeps a
+# subagent from a crashed or killed session from counting as running
+# forever: a live one appends to its transcript on every turn.
+_claude_running_subagents() {
+  local session_file="$1"
+  local dir="${session_file%.jsonl}/subagents"
+  local count=0 transcript meta
+  if [ -d "$dir" ]; then
+    while IFS= read -r transcript; do
+      [ -z "$transcript" ] && continue
+      meta="${transcript%.jsonl}.meta.json"
+      [ -f "$meta" ] || continue
+      grep -q '"finished"[[:space:]]*:[[:space:]]*true' "$meta" 2>/dev/null && continue
+      count=$((count + 1))
+    done < <(find "$dir" -maxdepth 1 -name 'agent-*.jsonl' -mmin "-$((SUBAGENT_STALE_SEC / 60))" 2>/dev/null)
+  fi
+  echo "$count"
+}
+
+# Claude Code's footer (status lines below the prompt) — where the
+# "N shells still running" notice appears
+CLAUDE_FOOTER_LINES=15
 _claude_has_background_shell() {
   local pane_id="$1"
-  tmux capture-pane -t "$pane_id" -p 2>/dev/null | tail -15 | grep -qiE '[0-9]+ shells? still running'
+  tmux capture-pane -t "$pane_id" -p 2>/dev/null | tail -n "$CLAUDE_FOOTER_LINES" | grep -qiE '[0-9]+ shells? still running'
 }
 
 _claude_get_state_jq() {
@@ -151,7 +182,7 @@ _claude_get_state_jq() {
   #
   # One jq pass extracting role / has-tool_use / stop_reason in a single
   # pass instead of forking jq 3 times over the same object.
-  last_msg=$(tail -n 50 "$session_file" 2>/dev/null | jq -rs '
+  last_msg=$(tail -n "$SESSION_TAIL_LINES" "$session_file" 2>/dev/null | jq -rs '
     [.[] | select(.type == "user" or .type == "assistant")]
     | sort_by(.timestamp // "")
     | last
@@ -202,7 +233,7 @@ _claude_get_state_grep() {
   # log also interleaves bookkeeping entries (attachment, permission-mode,
   # file-history-snapshot, ...) that would otherwise be mistaken for the
   # last turn just because they happen to be the last line.
-  last_line=$(tail -n 50 "$session_file" 2>/dev/null | grep -E '"type":"user"|"type":"assistant"' | tail -n1)
+  last_line=$(tail -n "$SESSION_TAIL_LINES" "$session_file" 2>/dev/null | grep -E '"type":"user"|"type":"assistant"' | tail -n1)
 
   if [ -z "$last_line" ]; then
     echo "idle"

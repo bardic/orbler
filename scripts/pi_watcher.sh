@@ -1,276 +1,265 @@
 #!/usr/bin/env bash
 #
-# pi_watcher.sh — background daemon that watches pi states and sends notifications
+# pi_watcher.sh — background daemon (one per tmux server) that polls agent
+# panes and, on every cycle:
+#   - stores each pane's state as pane options (@pi_state, @pi_state_symbol)
+#   - updates the status-bar orbs (@pi_orbs)
+#   - tints window tabs (@pi_window_bg — see update_window_colors)
+#   - notifies when an agent finishes
 #
-# Watches tmux panes for pi processes, tracks state transitions, and notifies
-# when a pane transitions from busy (thinking/working) to idle.
+# Started by orbler.tmux, respawned by pi_poll.sh if it dies. Exits when
+# another watcher takes over the pid file or the tmux server goes away.
 #
 
 set -uo pipefail
 
 CURRENT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib.sh
 source "$CURRENT_DIR/lib.sh"
 
+# Between full scans only panes already known to run an agent are
+# re-checked; a full scan picks up new agent panes. Kept small: a new agent
+# is invisible for up to FULL_SCAN_EVERY x interval seconds.
+FULL_SCAN_EVERY=2
+# Minimum gap between two notifications for the same pane
+NOTIFY_COOLDOWN_SEC=30
+# Consecutive cycles without a reachable tmux server before giving up
+SERVER_GONE_LIMIT=30
 
-# Interval between polls (seconds)
-INTERVAL=$(tmux_get "@pi_state_interval" "2")
-NOTIFY_ENABLED=$(tmux_get "@pi_notify" "1")
-NOTIFY_CMD=$(tmux_get "@pi_notify_cmd" "notify-send")
-NOTIFY_COOLDOWN_FILE="/tmp/orbler-notify-cooldown"
+RUNTIME_DIR=$(orbler_runtime_dir) || exit 0
+PID_FILE="$RUNTIME_DIR/$ORBLER_PID_FILE"
+# pane:state lines, read by the grid popup (pi_grid_render.sh)
+STATES_FILE="$RUNTIME_DIR/$ORBLER_STATES_FILE"
 
-# Rate-limit notification per pane to avoid spam (min 30s between
-# notifications to the same pane).
-notification_allowed() {
-  local pane_id="$1"
-  [ -f "$NOTIFY_COOLDOWN_FILE" ] || { touch "$NOTIFY_COOLDOWN_FILE"; return 0; }
-  local ts
-  ts=$(grep "^${pane_id}:" "$NOTIFY_COOLDOWN_FILE" 2>/dev/null | cut -d: -f2 || echo "0")
-  local now
-  now=$(date +%s 2>/dev/null || echo "0")
-  local diff=$((now - ts))
-  if [ "$diff" -lt 30 ]; then
-    return 1; # within cooldown
-  fi
-  echo "${pane_id}:${now}" >> "$NOTIFY_COOLDOWN_FILE"
-  # Trim file to last 100 entries
-  tail -n 100 "$NOTIFY_COOLDOWN_FILE" > "${NOTIFY_COOLDOWN_FILE}.tmp" 2>/dev/null || true
-  mv "${NOTIFY_COOLDOWN_FILE}.tmp" "$NOTIFY_COOLDOWN_FILE" 2>/dev/null || true
-  return 0
-}
-
-# PID file to prevent multiple watchers
-PID_FILE="/tmp/orbler-watcher.pid"
-
-# Check if already running
-if [ -f "$PID_FILE" ]; then
-  old_pid=$(cat "$PID_FILE" 2>/dev/null || echo "")
-  if [ -n "$old_pid" ] && kill -0 "$old_pid" 2>/dev/null; then
-    # Already running, exit silently
-    exit 0
-  fi
-fi
-
+watcher_alive "$RUNTIME_DIR" && exit 0
 echo $$ > "$PID_FILE"
-
-# Cleanup on exit
 cleanup() {
-  rm -f "$PID_FILE"
+  # Only remove the pid file if it's still ours
+  [ "$(cat "$PID_FILE" 2>/dev/null)" = "$$" ] && rm -f "$PID_FILE"
   exit 0
 }
 trap cleanup EXIT INT TERM
+: > "$STATES_FILE"
 
-# State file persists last known states across invocations
-STATE_FILE="/tmp/orbler-states"
-touch "$STATE_FILE" 2>/dev/null || true
+INTERVAL=$(tmux_get @pi_state_interval "$ORBLER_DEFAULT_INTERVAL")
 
-# Get all tmux pane IDs
-get_all_panes() {
-  tmux list-panes -a -F '#{pane_id}' 2>/dev/null || true
+declare -A PANE_STATE=()     # pane_id → state, agent panes only
+declare -A LAST_NOTIFIED=()  # pane_id → epoch seconds
+declare -A STATE_SYMBOL=()   # state → @pi_state_symbol_<state>
+declare -A WINDOW_BG=()      # state → @pi_window_bg_<state>
+declare -A UNSEEN=()         # pane_id → 1, this cycle's snapshot
+WINDOW_BG_MODE="$ORBLER_DEFAULT_WINDOW_BG_MODE"
+ORBS_MAX="$ORBLER_DEFAULT_ORBS_MAX"
+NOTIFY_ENABLED="$ORBLER_DEFAULT_NOTIFY"
+NOTIFY_CMD="$ORBLER_DEFAULT_NOTIFY_CMD"
+LAST_ORBS=$'\x01'            # sentinel: always write on the first cycle
+
+# Re-read user settings every cycle (one tmux call) so changes apply live.
+# notify_cmd is last: read gives it the rest of the line.
+load_config() {
+  local s_th s_wo s_id s_er s_bg b_er b_id b_bg mode max notify cmd
+  IFS='|' read -r s_th s_wo s_id s_er s_bg b_er b_id b_bg mode max notify cmd < <(
+    tmux display-message -p '#{@pi_state_symbol_thinking}|#{@pi_state_symbol_working}|#{@pi_state_symbol_idle}|#{@pi_state_symbol_error}|#{@pi_state_symbol_background}|#{@pi_window_bg_error}|#{@pi_window_bg_idle}|#{@pi_window_bg_background}|#{@pi_window_bg_mode}|#{@pi_orbs_max}|#{@pi_notify}|#{@pi_notify_cmd}' 2>/dev/null
+  )
+  STATE_SYMBOL=([thinking]="$s_th" [working]="$s_wo" [idle]="$s_id" [error]="$s_er" [background]="$s_bg")
+  WINDOW_BG=([error]="$b_er" [idle]="$b_id" [background]="$b_bg")
+  WINDOW_BG_MODE="${mode:-$ORBLER_DEFAULT_WINDOW_BG_MODE}"
+  ORBS_MAX="${max:-$ORBLER_DEFAULT_ORBS_MAX}"
+  NOTIFY_ENABLED="${notify:-$ORBLER_DEFAULT_NOTIFY}"
+  NOTIFY_CMD="${cmd:-$ORBLER_DEFAULT_NOTIFY_CMD}"
+  load_orb_symbols
 }
 
-# Send desktop notification for a pane
+# Send a desktop notification for a pane.
+#
+# Window/session names are controlled by whatever runs in the pane (escape
+# sequences can rename windows), so they are only ever passed as separate
+# argv entries — never spliced into code.
 send_notification() {
   local pane_id="$1"
   local window_info
   window_info=$(tmux display-message -p -t "$pane_id" '#{window_name} (#{session_name})' 2>/dev/null || echo "tmux")
 
-  local title="Pi Ready — $window_info"
+  local title="Agent ready — $window_info"
   local body="The agent has finished and is waiting for input."
 
-  # Prefer NOTIFY_CMD (user-configured, default notify-send)
-  if command -v "${NOTIFY_CMD%% *}" >/dev/null 2>&1; then
-    if "$NOTIFY_CMD" -a "orbler" "$title" "$body" 2>/dev/null; then
-      return 0
+  # User command; may carry its own args ("notify-send -u low")
+  local -a notify_cmd
+  read -r -a notify_cmd <<< "$NOTIFY_CMD"
+  if [ "${#notify_cmd[@]}" -gt 0 ] && command -v "${notify_cmd[0]}" >/dev/null 2>&1; then
+    if [ "$(basename "${notify_cmd[0]}")" = "notify-send" ]; then
+      "${notify_cmd[@]}" -a orbler "$title" "$body" 2>/dev/null && return 0
+    else
+      "${notify_cmd[@]}" "$title" "$body" 2>/dev/null && return 0
     fi
   fi
 
-  # macOS native fallback
+  # macOS — strings go in as argv, not AppleScript source
   if command -v osascript >/dev/null 2>&1; then
-    osascript -e "display notification \"$body\" with title \"$title\"" 2>/dev/null && return 0
+    osascript \
+      -e 'on run argv' \
+      -e 'display notification (item 2 of argv) with title (item 1 of argv)' \
+      -e 'end run' \
+      "$title" "$body" 2>/dev/null && return 0
   fi
 
-  # Custom webhook hook
+  # User hook from the environment: gets window info and pane id as args
   if [ -n "${TMUX_AGENT_HUD_NOTIFY_HOOK:-}" ]; then
-    eval "$TMUX_AGENT_HUD_NOTIFY_HOOK \"$window_info\"" 2>/dev/null && return 0
+    bash -c "$TMUX_AGENT_HUD_NOTIFY_HOOK \"\$@\"" orbler-notify \
+      "$window_info" "$pane_id" 2>/dev/null && return 0
   fi
 
-  # Email fallback (if mailx is available)
   if command -v mail >/dev/null 2>&1 && [ -n "${NOTIFY_EMAIL:-}" ]; then
     echo "$body" | mail -s "$title" "$NOTIFY_EMAIL" 2>/dev/null && return 0
   fi
 
-  # Last resort: stderr + syslog
-  logger -t orbler "$title — $body" 2>/dev/null || true
+  logger -t orbler -- "$title — $body" 2>/dev/null || true
 }
 
-# Build orb string from current states and update tmux variable
-update_orbs_tmux() {
-  local max
-  max=$(tmux_get "@pi_orbs_max" "5")
-  local orbs
-  orbs=$("$CURRENT_DIR/pi_orbs.sh" "$max" cached 2>/dev/null || true)
-  
-  # Get current orbs value
-  local current_orbs
-  current_orbs=$(tmux show-option -gqv "@pi_orbs" 2>/dev/null || echo "")
-  
-  # Only update if changed to avoid status bar blinking
-  if [ "$orbs" != "$current_orbs" ]; then
-    if [ -n "$orbs" ]; then
-      tmux set-option -g "@pi_orbs" "$orbs" 2>/dev/null || true
-    else
-      tmux set-option -g "@pi_orbs" "" 2>/dev/null || true
-    fi
+# An agent went from busy to finished.
+on_finished() {
+  local pane_id="$1" state="$2"
+
+  # Nobody looking at it: mark unseen so its window tab stays tinted until
+  # the pane gets focus (pi_poll.sh clears the mark).
+  if [ "$(tmux display-message -p -t "$pane_id" '#{&&:#{pane_active},#{&&:#{window_active},#{session_attached}}}' 2>/dev/null)" != "1" ]; then
+    tmux set-option -pq -t "$pane_id" @pi_unseen 1 2>/dev/null || true
+    UNSEEN[$pane_id]=1
   fi
+
+  # Notify only for "waiting on you" — not background work still running
+  case "$NOTIFY_ENABLED" in 1|true|on) ;; *) return 0 ;; esac
+  [ "$state" = "idle" ] || return 0
+  local now
+  now=$(date +%s)
+  [ $((now - ${LAST_NOTIFIED[$pane_id]:-0})) -ge "$NOTIFY_COOLDOWN_SEC" ] || return 0
+  LAST_NOTIFIED[$pane_id]="$now"
+  send_notification "$pane_id"
 }
 
-# Recolor each window's tab based on the most urgent agent state among its
-# panes, so a window whose agent has completed (idle) or errored stands out
-# in the tab bar even when it isn't the active window.
+# Status-bar orbs: one symbol per agent pane, most urgent first, at most
+# ORBS_MAX, then "+" if there are more.
+update_orbs() {
+  local lines="" pane state orbs
+  for pane in "${!PANE_STATE[@]}"; do
+    state="${PANE_STATE[$pane]}"
+    lines+="$(urgency_score "$state")"$'\t'"$(get_symbol "$state")"$'\n'
+  done
+  orbs=$(printf '%s' "$lines" | sort -s -t$'\t' -k1,1nr | head -n "$ORBS_MAX" | cut -f2 | tr -d '\n')
+  [ "${#PANE_STATE[@]}" -gt "$ORBS_MAX" ] && orbs+="+"
+
+  [ "$orbs" = "$LAST_ORBS" ] && return 0
+  tmux set-option -gq @pi_orbs "$orbs" 2>/dev/null || true
+  LAST_ORBS="$orbs"
+}
+
+# Tint each window's tab by its most urgent pane, so a window whose agent
+# finished, errored or left background work running stands out.
+#
+# Sets the window option @pi_window_bg to @pi_window_bg_<state>, and
+# UNSETS it otherwise, so window-status-format can fall back to the theme
+# with #{?@pi_window_bg,…,…}. @pi_window_bg_mode picks which panes count:
+#   unseen (default) — only panes that finished while you weren't looking
+#                      (@pi_unseen; cleared when the pane gets focus)
+#   always           — any pane that is idle/error/background
+#   off              — none (clears existing tints)
+#
+# Input: this cycle's snapshot lines "pane window unseen current_bg".
 update_window_colors() {
-  local windows
-  windows=$(tmux list-windows -a -F '#{window_id}' 2>/dev/null || true)
-  [ -z "$windows" ] && return
-
-  local window_id
-  while read -r window_id; do
-    [ -z "$window_id" ] && continue
-
-    local best="none" best_score=0 pane_id state score
-    while read -r pane_id; do
-      [ -z "$pane_id" ] && continue
-      state=$(grep "^${pane_id}:" "$STATE_FILE" 2>/dev/null | cut -d: -f2- || true)
-      [ -z "$state" ] && state="none"
-      score=$(urgency_score "$state")
-      if [ "$score" -gt "$best_score" ]; then
-        best_score="$score"
-        best="$state"
-      fi
-    done < <(tmux list-panes -t "$window_id" -F '#{pane_id}' 2>/dev/null)
-
-    local bg current_bg
-    bg=$(window_bg_color "$best")
-    current_bg=$(tmux show-options -wqv -t "$window_id" "@pi_window_bg" 2>/dev/null || echo "")
-
-    if [ "$bg" != "$current_bg" ]; then
-      tmux set-option -w -t "$window_id" "@pi_window_bg" "$bg" 2>/dev/null || true
+  local -A best_score=() best_state=() current_bg=()
+  local pane wid unseen cur state score
+  while read -r pane wid unseen cur; do
+    [ -z "$wid" ] && continue
+    [ "$cur" = "-" ] && cur=""
+    current_bg[$wid]="$cur"
+    state="${PANE_STATE[$pane]:-none}"
+    case "$WINDOW_BG_MODE" in
+      off) state="none" ;;
+      always) ;;
+      *) [ "${UNSEEN[$pane]:-$unseen}" = "1" ] || state="none" ;;
+    esac
+    score=$(urgency_score "$state")
+    if [ "$score" -gt "${best_score[$wid]:-0}" ]; then
+      best_score[$wid]="$score"
+      best_state[$wid]="$state"
     fi
-  done <<< "$windows"
+  done <<< "$1"
+
+  # One batched tmux call for every window that changed
+  local cmds=() want
+  for wid in "${!current_bg[@]}"; do
+    want="${WINDOW_BG[${best_state[$wid]:-none}]:-}"
+    [ "$want" = "${current_bg[$wid]}" ] && continue
+    [ "${#cmds[@]}" -gt 0 ] && cmds+=(';')
+    if [ -n "$want" ]; then
+      cmds+=(set-option -wq -t "$wid" @pi_window_bg "$want")
+    else
+      cmds+=(set-option -wqu -t "$wid" @pi_window_bg)
+    fi
+  done
+  [ "${#cmds[@]}" -gt 0 ] && tmux "${cmds[@]}" 2>/dev/null
+  return 0
 }
 
-# Main monitoring loop
-main_loop() {
-  # Full scan every N cycles to discover new panes. Kept small: a new
-  # agent pane is otherwise invisible for up to N x INTERVAL seconds
-  # after it's created.
-  local scan_counter=0
-  local full_scan_interval=2
+# One poll of the panes in $1 (snapshot lines). Full scan = every pane;
+# otherwise only panes already known to run an agent.
+poll() {
+  local snapshot="$1" full="$2"
+  local -A next=()
+  local pane _wid unseen _bg state prev
+  UNSEEN=()
+  while read -r pane _wid unseen _bg; do
+    [ -z "$pane" ] && continue
+    [ "$unseen" = "1" ] && UNSEEN[$pane]=1
+    [ "$full" = "1" ] || [ -n "${PANE_STATE[$pane]:-}" ] || continue
 
-  local watched_panes=""
-
-  local tmux_fail_count=0
-
-  while true; do
-    # Check if we are still the active watcher (PID file matches our PID)
-    if [ -f "$PID_FILE" ]; then
-      local current_pid
-      current_pid=$(cat "$PID_FILE" 2>/dev/null || echo "")
-      if [ "$current_pid" != "$$" ]; then
-        exit 0
-      fi
-    else
-      exit 0
+    state=$("$CURRENT_DIR/pi_state.sh" "$pane" 2>/dev/null || echo none)
+    prev="${PANE_STATE[$pane]:-none}"
+    if [ "$state" != "$prev" ]; then
+      set_pane_state "$pane" "$state" "${STATE_SYMBOL[$state]:-}"
+      is_busy "$prev" && is_finished "$state" && on_finished "$pane" "$state"
     fi
+    [ "$state" != "none" ] && next[$pane]="$state"
+  done <<< "$snapshot"
 
-    # Check if tmux server is still alive
-    if ! tmux has-session 2>/dev/null; then
-      tmux_fail_count=$((tmux_fail_count + 1))
-      if [ "$tmux_fail_count" -ge 30 ]; then
-        exit 0
-      fi
+  PANE_STATE=()
+  for pane in "${!next[@]}"; do PANE_STATE[$pane]="${next[$pane]}"; done
+}
+
+write_states_file() {
+  local pane
+  for pane in "${!PANE_STATE[@]}"; do
+    echo "$pane:${PANE_STATE[$pane]}"
+  done > "$STATES_FILE.tmp" && mv "$STATES_FILE.tmp" "$STATES_FILE"
+}
+
+main() {
+  local cycle=0 gone=0 snapshot full
+  while true; do
+    # Another watcher took over (or our pid file was removed)
+    [ "$(cat "$PID_FILE" 2>/dev/null)" = "$$" ] || exit 0
+
+    if ! snapshot=$(tmux list-panes -a -F '#{pane_id} #{window_id} #{?@pi_unseen,1,0} #{?@pi_window_bg,#{@pi_window_bg},-}' 2>/dev/null); then
+      gone=$((gone + 1))
+      [ "$gone" -ge "$SERVER_GONE_LIMIT" ] && exit 0
       sleep "$INTERVAL"
       continue
     fi
-    tmux_fail_count=0
+    gone=0
 
-    # Build list of panes to check this cycle
-    local check_panes=""
-
-    # Capture the full pane list ONCE per cycle — checking pane existence
-    # used to fork `tmux list-panes -a | grep -q` per pane per cycle
-    # (O(panes) forks every 2-5s for all of tmux lifetime).
-    local all_panes
-    all_panes=$(get_all_panes)
-
-    if [ -z "$watched_panes" ] || [ "$scan_counter" -ge "$full_scan_interval" ]; then
-      # Full scan: check all panes
-      check_panes="$all_panes"
-      watched_panes=""
-      scan_counter=0
-    else
-      # Partial scan: only check previously known panes, filtered to
-      # those still present in this cycle's snapshot (no per-pane
-      # tmux/grep forks)
-      check_panes=$(comm -12 <(echo "$watched_panes" | sort -u) <(echo "$all_panes" | sort -u) 2>/dev/null || echo "$watched_panes")
+    load_config
+    full=0
+    if [ "${#PANE_STATE[@]}" -eq 0 ] || [ $((cycle % FULL_SCAN_EVERY)) -eq 0 ]; then
+      full=1
     fi
+    poll "$snapshot" "$full"
+    write_states_file
+    update_orbs
+    update_window_colors "$snapshot"
 
-    local new_watched_panes=""
-    local new_state_entries=""
-
-    while read -r pane_id; do
-      [ -z "$pane_id" ] && continue
-
-      # Pane existence is already covered by the check_panes set built
-      # from this cycle's single `tmux list-panes -a` snapshot — no
-      # per-pane fork needed.
-
-      local state
-      state=$("$CURRENT_DIR/pi_state.sh" "$pane_id" 2>/dev/null || echo "none")
-
-      if [ "$state" != "none" ]; then
-        # This pane has pi running, add to watched list
-        new_watched_panes="$new_watched_panes
-$pane_id"
-
-        # Check previous state
-        local prev_state="none"
-        if [ -f "$STATE_FILE" ]; then
-          prev_state=$(grep "^${pane_id}:" "$STATE_FILE" 2>/dev/null | cut -d: -f2- || echo "none")
-        fi
-
-        # Detect transition from busy to idle
-        if [ "$NOTIFY_ENABLED" = "1" ] || [ "$NOTIFY_ENABLED" = "true" ]; then
-          if [ "$state" = "idle" ] && { [ "$prev_state" = "thinking" ] || [ "$prev_state" = "working" ]; }; then
-            # Duplicate prevention + cooldown
-            if notification_allowed "$pane_id"; then
-              send_notification "$pane_id"
-            fi
-          fi
-        fi
-
-        # Accumulate state entry
-        new_state_entries="$new_state_entries
-${pane_id}:${state}"
-      fi
-    done <<< "$check_panes"
-
-    # Update state file and watched list
-    if [ -n "$new_state_entries" ]; then
-      echo "$new_state_entries" | grep -v '^$' > "$STATE_FILE"
-    else
-      : > "$STATE_FILE"
-    fi
-
-    watched_panes=$(echo "$new_watched_panes" | grep -v '^$' || true)
-
-    # Update the global tmux orb variable for real-time status bar
-    update_orbs_tmux
-    update_window_colors
-
-    scan_counter=$((scan_counter + 1))
-
+    cycle=$((cycle + 1))
     sleep "$INTERVAL"
   done
 }
 
-main_loop
+main

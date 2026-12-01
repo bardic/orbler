@@ -6,7 +6,19 @@
 set -euo pipefail
 
 CURRENT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib.sh
 source "$CURRENT_DIR/lib.sh"
+
+# Client that pressed the key (#{client_name} from the binding)
+CLIENT="${1:-}"
+
+# The renderer does its display-width padding and chrome stripping in python3;
+# without it every cell comes out garbage, so fail loudly instead.
+if ! command -v python3 >/dev/null 2>&1; then
+  tmux display-message ${CLIENT:+-c "$CLIENT"} "Orbler grid view needs python3" 2>/dev/null || true
+  echo "orbler: the live grid view needs python3 on PATH" >&2
+  exit 1
+fi
 
 gather_panes() {
   local pane_id agents
@@ -20,7 +32,7 @@ gather_panes() {
 
 panes=$(gather_panes)
 if [ -z "$panes" ]; then
-  tmux display-message "No agents found"
+  tmux display-message ${CLIENT:+-c "$CLIENT"} "No agents found"
   exit 0
 fi
 
@@ -39,4 +51,6 @@ runner="$tmpdir/run"
 } > "$runner"
 chmod +x "$runner"
 
-tmux display-popup -E -w 95% -h 90% -T "Orbler Live Grid (q to close)" "$runner"
+GRID_WIDTH="95%"
+GRID_HEIGHT="90%"
+tmux display-popup ${CLIENT:+-c "$CLIENT"} -E -w "$GRID_WIDTH" -h "$GRID_HEIGHT" -T "Orbler Live Grid (q to close)" "$runner"

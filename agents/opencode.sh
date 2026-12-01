@@ -14,15 +14,7 @@ detect() {
   while read -r pid; do
     [ -z "$pid" ] && continue
 
-    # Match the executable name (argv[0] basename), not the full
-    # cmdline — a substring grep over the whole command line matches
-    # any command that merely mentions "opencode" (paths, greps,
-    # editors), producing phantom agents.
-    local argv0
-    argv0=$(pid_argv0 "$pid" 2>/dev/null || true)
-    case "${argv0##*/}" in
-      opencode|open-code) return 0 ;;
-    esac
+    pid_argv0_is "$pid" opencode open-code && return 0
 
     # Check environment (Linux only)
     local env_flag
@@ -100,20 +92,23 @@ _opencode_get_state_jq() {
   local session_file="$1"
   local last_msg
 
-  last_msg=$(tail -n 50 "$session_file" 2>/dev/null | jq -s '
-    [.[] | select(.role != null or .type == "message")] |
-    sort_by(.timestamp // .created_at // "") |
-    last
+  # One jq pass for role + stop reason (was three jq forks)
+  last_msg=$(tail -n "$SESSION_TAIL_LINES" "$session_file" 2>/dev/null | jq -rs '
+    [.[] | select(.role != null or .type == "message")]
+    | sort_by(.timestamp // .created_at // "")
+    | last
+    | if . == null then empty
+      else [(.role // .type // "none"), (.stop_reason // .stopReason // "none")] | @tsv
+      end
   ')
 
-  if [ -z "$last_msg" ] || [ "$last_msg" = "null" ]; then
+  if [ -z "$last_msg" ]; then
     echo "idle"
     return 0
   fi
 
   local role stop_reason
-  role=$(echo "$last_msg" | jq -r '.role // .type // "none"')
-  stop_reason=$(echo "$last_msg" | jq -r '.stop_reason // .stopReason // "none"')
+  IFS=$'\t' read -r role stop_reason <<< "$last_msg"
 
   case "$role" in
     user)
@@ -151,7 +146,7 @@ _opencode_get_state_grep() {
   local session_file="$1"
   local last_line
 
-  last_line=$(tail -n 50 "$session_file" 2>/dev/null | grep -E '"role":|"type":' | tail -n1)
+  last_line=$(tail -n "$SESSION_TAIL_LINES" "$session_file" 2>/dev/null | grep -E '"role":|"type":' | tail -n1)
 
   if [ -z "$last_line" ]; then
     echo "idle"

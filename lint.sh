@@ -1,51 +1,90 @@
 #!/usr/bin/env bash
-# lint.sh — run linting and syntax checks over agent modules and scripts
 #
-# Usage: lint.sh [--fix]
-set -euo pipefail
+# lint.sh — static checks for everything in the repo.
+#
+#   shell       bash -n + shellcheck (config: .shellcheckrc)
+#   typescript  tsc --noEmit --strict on the omp hook + its tests, or a
+#               bun build syntax check when tsc isn't installed
+#   python      syntax check of the grid renderer helper
+#
+# Usage: lint.sh
+# Tools that aren't installed are reported as skipped, not as failures.
+# Tests are separate: tests/test_agent_modules.sh
+#
+
+set -uo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$PROJECT_DIR" || exit 1
+
 FAILED=0
 
-run_check() {
+check() {
   local label="$1"; shift
-  echo -n "  checking $label ... "
-  if "$@" 2>/dev/null; then
-    echo "OK"
-    return 0
+  local out
+  if out=$("$@" 2>&1); then
+    echo "  ✔ $label"
   else
-    echo "FAIL"
+    echo "  ✘ $label"
+    printf '%s\n' "$out" | sed 's/^/      /'
     FAILED=$((FAILED + 1))
-    return 1
   fi
 }
 
-echo "orbler lint — syntax + shellcheck"
-echo ""
+skip() {
+  echo "  - $1 (skipped: $2)"
+}
 
-for sh in "$PROJECT_DIR"/scripts/*.sh "$PROJECT_DIR"/agents/*.sh; do
-  [ -f "$sh" ] || continue
-  [[ "$(basename "$sh")" == "template.sh" ]] && continue
+# ── Shell ────────────────────────────────────────────────────────────────────
+SHELL_FILES=(orbler.tmux lint.sh bin/install bin/uninstall scripts/*.sh agents/*.sh tests/*.sh)
 
-  # Bash syntax check
-  run_check "bash -n $(basename "$sh")" bash -n "$sh"
-
-  # Shellcheck (optional)
-  if command -v shellcheck >/dev/null 2>&1; then
-    run_check "shellcheck $(basename "$sh")" shellcheck -x "$sh" --exclude SC1091,SC2162,SC2001,SC2016,SC2034,SC2012
-  fi
+echo "shell"
+for f in "${SHELL_FILES[@]}"; do
+  check "bash -n $f" bash -n "$f"
 done
+if command -v shellcheck >/dev/null 2>&1; then
+  check "shellcheck (${#SHELL_FILES[@]} files)" shellcheck -x "${SHELL_FILES[@]}"
+else
+  skip "shellcheck" "not installed"
+fi
 
-# Special checks
-if [ -f "$PROJECT_DIR"/tests/test_agent_modules.sh ]; then
-  run_check "tests/test_agent_modules.sh" bash -n "$PROJECT_DIR"/tests/test_agent_modules.sh
+# ── TypeScript ───────────────────────────────────────────────────────────────
+TS_FILES=(tests/types/node-shim.d.ts hooks/omp-state.ts tests/test_omp_state_machine.ts)
+
+echo "typescript"
+if command -v tsc >/dev/null 2>&1; then
+  check "tsc --strict" tsc --noEmit --strict --target es2022 --module esnext \
+    --moduleResolution bundler "${TS_FILES[@]}"
+else
+  # omp ships a bun runtime; BUN_BE_BUN=1 makes it behave as plain bun
+  bun_cmd=()
+  if command -v bun >/dev/null 2>&1; then
+    bun_cmd=(bun)
+  elif command -v omp >/dev/null 2>&1; then
+    bun_cmd=(env BUN_BE_BUN=1 omp)
+  fi
+  if [ "${#bun_cmd[@]}" -gt 0 ]; then
+    out_dir=$(mktemp -d)
+    check "bun build hooks/omp-state.ts (syntax only)" \
+      "${bun_cmd[@]}" build hooks/omp-state.ts --target bun --outdir "$out_dir"
+    rm -rf "$out_dir"
+  else
+    skip "typescript" "no tsc, bun or omp"
+  fi
+fi
+
+# ── Python ───────────────────────────────────────────────────────────────────
+echo "python"
+if command -v python3 >/dev/null 2>&1; then
+  check "syntax scripts/pi_grid_fit.py" python3 -c \
+    'import ast, sys; ast.parse(open(sys.argv[1]).read(), sys.argv[1])' scripts/pi_grid_fit.py
+else
+  skip "python" "python3 not installed"
 fi
 
 echo ""
 if [ "$FAILED" -gt 0 ]; then
-  echo "FAILED: $FAILED issue(s) found."
+  echo "FAILED: $FAILED check(s)."
   exit 1
-else
-  echo "All checks passed."
-  exit 0
 fi
+echo "All checks passed."

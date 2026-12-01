@@ -4,6 +4,7 @@
  * event→state precedence table in omp_agent_draft.md §5.2.
  */
 import {
+  parentSessionIdFromFile,
   reduce,
   type OmpSidecar,
   type ReduceMeta,
@@ -197,7 +198,16 @@ check("session_shutdown clears inTurn", st.inTurn === false);
 fresh();
 go("session_start", IDLE_REF);
 go("turn_start");
-check("session_stop → file null", go("session_stop").file === null);
+{
+  // session_stop = the RUN ended (omp still open); observed followed by
+  // agent_end. Must not delete the sidecar.
+  const r = go("session_stop");
+  check("session_stop keeps the sidecar", r.file !== null);
+  check("session_stop → idle", r.file?.state === "idle");
+  check("session_stop clears inTurn", st.inTurn === false);
+  go("agent_end");
+  check("agent_end after session_stop stays idle", file()?.state === "idle");
+}
 
 // ── before first session: nothing is written; unknown events inert ─
 
@@ -228,6 +238,47 @@ check("scenario ends idle", file()?.state === "idle");
 check("scenario leaves unblocked", file()?.blocked === false && file()?.blockedBy === null);
 check("scenario clears inTurn", st.inTurn === false);
 check("scenario keeps version 1", file()?.version === 1);
+
+// ── subagent (task) sessions ─────────────────────────────────────
+
+check(
+  "parentSessionIdFromFile: subagent file → parent id",
+  parentSessionIdFromFile(
+    "/h/.omp/agent/sessions/-proj/2026-12-01T13-46-24-981Z_01a231db-4b55-7214-9dae-5348cab47f54/ReadmeAccuracy.jsonl",
+  ) === "01a231db-4b55-7214-9dae-5348cab47f54",
+);
+check(
+  "parentSessionIdFromFile: top-level file → null",
+  parentSessionIdFromFile(
+    "/h/.omp/agent/sessions/-proj/2026-12-01T13-46-24-981Z_01a231db-4b55-7214-9dae-5348cab47f54.jsonl",
+  ) === null,
+);
+check("parentSessionIdFromFile: undefined → null", parentSessionIdFromFile(undefined) === null);
+
+fresh();
+{
+  const SUB = { sessionId: "sub1", parentSessionId: "s1" };
+  go("session_start", BUSY, SUB);
+  check("subagent sidecar records parentSessionId", file()?.parentSessionId === "s1");
+  go("agent_start", BUSY, SUB);
+  go("turn_start", BUSY, SUB);
+  check("subagent turn → thinking", file()?.state === "thinking");
+  go("turn_end", IDLE_REF, SUB);
+  const r = go("agent_end", IDLE_REF, SUB);
+  check("subagent agent_end → sidecar removed", r.file === null);
+  check("subagent agent_end clears inTurn", st.inTurn === false);
+  const again = go("agent_start", BUSY, SUB);
+  check("reactivated subagent (agent_start) recreates sidecar", again.file?.state === "working");
+  check("reactivated subagent keeps parent link", again.file?.parentSessionId === "s1");
+}
+
+fresh();
+{
+  go("session_start", IDLE_REF);
+  check("top-level sidecar has parentSessionId null", file()?.parentSessionId === null);
+  go("agent_end");
+  check("top-level agent_end keeps sidecar", file() !== null);
+}
 
 console.log(`\nomp state machine: ${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);

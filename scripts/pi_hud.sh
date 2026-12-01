@@ -13,7 +13,9 @@
 set -euo pipefail
 
 CURRENT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib.sh
 source "$CURRENT_DIR/lib.sh"
+load_orb_symbols
 
 FORMAT="${1:-default}"
 MAX_AGENTS="${2:-0}"
@@ -25,7 +27,9 @@ TMUX_FMT="#{pane_id}${TMUX_DELIM}#{session_name}${TMUX_DELIM}#{window_index}${TM
 # Format one agent row. Kept as a function so the parallel scan pass and
 # the row-building pass stay decoupled (see main).
 format_row() {
-  local pane_id="$1" session_name="$2" window_index="$3" window_name="$4" pane_index="$5" active="$6" cwd="$7" agent_name="$8" state="$9"
+  local pane_id="$1" session_name="$2" window_index="$3" window_name="$4" pane_index="$5" active="$6" cwd="$7" agent_name="$8" state="$9" detail="${10:-}"
+  # e.g. "claude +2 subagents"
+  local who="$agent_name${detail:+ $detail}"
 
   local symbol urgency
   symbol=$(get_symbol "$state")
@@ -40,14 +44,14 @@ format_row() {
 
   case "$FORMAT" in
     fzf)
-      printf '%s\t%s %s (%s) | %s:%s.%s%s | %s\n' \
-        "$pane_id" "$symbol" "$state" "$agent_name" \
+      printf '%s\t%s\t%s %s (%s) | %s:%s.%s%s | %s\n' \
+        "$urgency" "$pane_id" "$symbol" "$state" "$who" \
         "$session_name" "$window_index" "$pane_index" "$active_marker" "$short_cwd"
       ;;
     menu)
       local target="${session_name}:${window_index}.${pane_index}"
-      printf '%s %s %s | %s%s | %s\tswitch-client -t %s\n' \
-        "$symbol" "$state" "$agent_name" "$target" "$active_marker" "$short_cwd" "$target"
+      printf '%s\t%s %s %s | %s%s | %s\tswitch-client -t %s\n' \
+        "$urgency" "$symbol" "$state" "$who" "$target" "$active_marker" "$short_cwd" "$target"
       ;;
     raw)
       printf '%s\t%s|%s|%s|%s|%s|%s|%s|%s|%s\n' \
@@ -56,7 +60,7 @@ format_row() {
       ;;
     *)
       printf '%s\t%s %s (%s) | %s:%s.%s%s | %s\n' \
-        "$urgency" "$symbol" "$state" "$agent_name" \
+        "$urgency" "$symbol" "$state" "$who" \
         "$session_name" "$window_index" "$pane_index" "$active_marker" "$short_cwd"
       ;;
   esac
@@ -74,7 +78,7 @@ main() {
 
   while IFS="${TMUX_DELIM}" read -r pane_id _; do
     [ -z "$pane_id" ] && continue
-    "$CURRENT_DIR/detect_agents.sh" "$pane_id" > "$tmpdir/$pane_id" 2>/dev/null &
+    ORBLER_DETAIL=1 "$CURRENT_DIR/detect_agents.sh" "$pane_id" > "$tmpdir/$pane_id" 2>/dev/null &
   done <<< "$(tmux list-panes -a -F "$TMUX_FMT")"
   # `wait` propagates the last job's status; a pane dying mid-scan makes
   # detect_agents exit non-zero, which must not kill us under set -e.
@@ -83,7 +87,7 @@ main() {
   local output=""
   local count=0
 
-  while IFS="${TMUX_DELIM}" read -r pane_id session_name window_index window_name pane_index pane_pid cwd active; do
+  while IFS="${TMUX_DELIM}" read -r pane_id session_name window_index window_name pane_index _pane_pid cwd active; do
     [ -z "$pane_id" ] && continue
     [ "$MAX_AGENTS" -gt 0 ] && [ "$count" -ge "$MAX_AGENTS" ] && break
 
@@ -92,26 +96,22 @@ main() {
     agents=$(cat "$tmpdir/$pane_id" 2>/dev/null || true)
     [ -z "$agents" ] && continue
 
-    while IFS=: read -r agent_name session state; do
+    while IFS=: read -r agent_name _session state detail; do
       [ -z "$agent_name" ] && continue
       [ "$MAX_AGENTS" -gt 0 ] && [ "$count" -ge "$MAX_AGENTS" ] && break
 
       output="$output
-$(format_row "$pane_id" "$session_name" "$window_index" "$window_name" "$pane_index" "$active" "$cwd" "$agent_name" "$state")"
+$(format_row "$pane_id" "$session_name" "$window_index" "$window_name" "$pane_index" "$active" "$cwd" "$agent_name" "$state" "$detail")"
       count=$((count + 1))
     done <<< "$agents"
   done <<< "$(tmux list-panes -a -F "$TMUX_FMT")"
 
   rm -rf "$tmpdir"
 
-  # Sort and output. Default/raw sort by urgency (highest first), then
-  # alphabetically; fzf/menu keep pane order (their consumers position
-  # items by line order).
-  if [ "$FORMAT" = "default" ] || [ "$FORMAT" = "raw" ]; then
-    echo "$output" | grep -v '^$' | sort -t$'\t' -k1,1nr -k2,2 | cut -f2-
-  else
-    echo "$output" | grep -v '^$'
-  fi
+  # Every format is ranked by who needs you most: error, idle (finished,
+  # waiting on input), background, working, thinking. Stable sort, so
+  # agents with the same state keep tmux's pane order.
+  echo "$output" | grep -v '^$' | sort -s -t$'\t' -k1,1nr | cut -f2-
 }
 
 main

@@ -1,0 +1,6 @@
+# Resolve `source` paths relative to the sourcing script's own directory.
+source-path=SCRIPTDIR
+external-sources=true
+# SC2012: `ls -t … | head -n1` picks the newest session file; the names are
+# agent-generated (uuids/timestamps), so ls's limits don't apply.
+disable=SC2012

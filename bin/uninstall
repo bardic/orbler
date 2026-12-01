@@ -11,6 +11,7 @@ manifest_dir="${ORBLER_STATE_DIR:-$HOME/.orbler}"
 manifest="$manifest_dir/manifest.json"
 
 if [ ! -f "$manifest" ]; then
+  rm -f "$manifest_dir/installed"
   echo "ℹ️  No orbler manifest found ($manifest) — nothing to remove."
   exit 0
 fi
@@ -59,7 +60,7 @@ if [ -n "$state_dir" ] && [ -d "$state_dir" ]; then
   rmdir "$state_dir" 2>/dev/null || true
 fi
 
-rm -f "$manifest"
+rm -f "$manifest" "$manifest_dir/installed"
 
 if [ "$removed" -eq 1 ]; then
   echo "✅ orbler uninstall complete (manifest removed)"

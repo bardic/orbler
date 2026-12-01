@@ -18,9 +18,8 @@ TMP_OMP_DIR="$PROJECT_DIR/tests/tmp_omp"
 # Modules receive the same environment detect_agents.sh provides: lib.sh
 # must be loaded first (pid_cmdline/pid_ppid/tmux_get etc. live there).
 # shellcheck source=./scripts/lib.sh
-# shellcheck disable=SC1091
+# shellcheck source=../scripts/lib.sh
 source "$PROJECT_DIR/scripts/lib.sh"
-VERBOSE=0
 TOTAL=0
 PASSED=0
 FAILED=0
@@ -30,10 +29,6 @@ ALIVE_OMP_PID=""
 
 # ── Helpers ──────────────────────────────────────────────────────
 
-say() {
-  if [ "$VERBOSE" = "1" ]; then echo "[test] $*"; fi
-}
-
 pass() {
   PASSED=$((PASSED + 1))
   echo "  ✔ $1"
@@ -42,6 +37,16 @@ pass() {
 fail() {
   FAILED=$((FAILED + 1))
   echo "  ✘ $1" >&2
+}
+
+# check_eq <label> <expected> <actual> — counts toward TOTAL
+check_eq() {
+  TOTAL=$((TOTAL + 1))
+  if [ "$2" = "$3" ]; then
+    pass "$1"
+  else
+    fail "$1 (expected '$2', got '$3')"
+  fi
 }
 
 # ── Fixtures ─────────────────────────────────────────────────────
@@ -336,8 +341,35 @@ test_omp_state_parsing() {
   fi
 }
 
+test_omp_subagents() {
+  [ -z "$ALIVE_OMP_PID" ] && return 0
+  local d="$TMP_OMP_DIR/sub/state" now
+  mkdir -p "$d"
+  now=$(date +%s)
+  side() { # file state sessionId parentSessionId ts
+    printf '{"version":1,"state":"%s","timestamp":%s,"sessionId":"%s","pid":%s,"cwd":"/tmp","active":true,"blocked":false,"blockedBy":null,"parentSessionId":%s}\n' \
+      "$2" "$5" "$3" "$ALIVE_OMP_PID" "$4" > "$d/$1"
+  }
+  side omp-root.json idle root null $((now - 60))
+  side omp-sub-run.json working sub-run '"root"' $((now + 5))        # counts (and is newest)
+  side omp-sub-think.json thinking sub-think '"root"' "$now"         # counts
+  side omp-sub-done.json idle sub-done '"root"' "$now"               # finished-ish: no
+  side omp-sub-other.json working sub-other '"someone-else"' "$now"  # other parent: no
+  side omp-sub-stale.json working sub-stale '"root"' $((now - 7200)) # stale: no
+
+  check_eq "omp:subagent sidecars never resolve as the pane's session" \
+    "$d/omp-root.json" "$(_omp_resolve_sidecar "$ALIVE_OMP_PID" "$d")"
+  check_eq "omp:counts running subagents of this session only" \
+    2 "$(_omp_running_subagents "$d/omp-root.json")"
+  check_eq "omp:idle root with running subagents → background" \
+    background "$(get_state "$d/omp-root.json")"
+  rm -f "$d/omp-sub-run.json" "$d/omp-sub-think.json"
+  check_eq "omp:idle once subagents finish" idle "$(get_state "$d/omp-root.json")"
+}
+
 test_omp_session_resolution() {
   [ -z "$ALIVE_OMP_PID" ] && return 0
+  # shellcheck disable=SC2034  # read by omp_state_dir() in agents/omp.sh
   OMP_AGENT_DIR="$TMP_OMP_DIR"
 
   # Active (older) must beat inactive (newer) for the same root pid
@@ -367,6 +399,30 @@ test_omp_session_resolution() {
   else
     fail "omp:get_session expected omp-pair_active.json, got '$picked'"
   fi
+}
+
+test_claude_subagents() {
+  # Claude Code writes <session>/subagents/agent-<id>.{jsonl,meta.json};
+  # meta gains "finished":true on completion (absent while running).
+  local dir="$TMP_SESSIONS_DIR/claude-sub"
+  local sess="$dir/sess.jsonl" sub="$dir/sess/subagents"
+  mkdir -p "$sub"
+  echo '{"type":"assistant","timestamp":"2026-01-01T00:00:00Z","message":{"role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"ok"}]}}' > "$sess"
+
+  # Run a claude.sh function in a clean shell
+  claude_fn() {
+    bash -c 'source "$1/scripts/lib.sh"; source "$1/agents/claude.sh"; "$2" "$3"' _ "$PROJECT_DIR" "$1" "$2"
+  }
+
+  check_eq "claude: idle with no subagents" idle "$(claude_fn get_state "$sess")"
+
+  echo '{}' > "$sub/agent-a1.jsonl"; echo '{"requestShape":"background"}' > "$sub/agent-a1.meta.json"
+  echo '{}' > "$sub/agent-a2.jsonl"; echo '{"finished":true}' > "$sub/agent-a2.meta.json"
+  echo '{}' > "$sub/agent-a3.jsonl"; echo '{}' > "$sub/agent-a3.meta.json"
+  touch -d '-2 hours' "$sub/agent-a3.jsonl" 2>/dev/null || touch -t "$(date -v-2H +%Y%m%d%H%M 2>/dev/null)" "$sub/agent-a3.jsonl"
+
+  check_eq "claude: running subagent → background" background "$(claude_fn get_state "$sess")"
+  check_eq "claude: counts only running, non-stale subagents" "+1 subagent" "$(claude_fn get_detail "$sess")"
 }
 
 test_detect_agents_script() {
@@ -429,23 +485,22 @@ run_module_tests() {
     test_pi_state_parsing
   fi
 
+  if [ "$module_name" = "claude" ]; then
+    test_claude_subagents
+  fi
+
   # omp-specific tests (detect, state parsing, session resolution)
   if [ "$module_name" = "omp" ]; then
     test_omp_detect
     test_omp_state_parsing
     test_omp_session_resolution
+    test_omp_subagents
   fi
 }
 
 # ── Main ─────────────────────────────────────────────────────────
 
 main() {
-  for arg in "$@"; do
-    case "$arg" in
-      --verbose|-v) VERBOSE=1 ;;
-    esac
-  done
-
   echo "orbler — agent module test suite"
   echo "project: $PROJECT_DIR"
   echo ""
@@ -466,14 +521,22 @@ main() {
   # omp state-machine reducer — pure TS, runs with bun, no omp needed
   echo "── omp reducer (bun) ──"
   TOTAL=$((TOTAL + 1))
+  # bun, or omp's embedded bun (omp is a bun-compiled binary;
+  # BUN_BE_BUN=1 makes it act as plain bun)
+  local bun_cmd=()
   if command -v bun >/dev/null 2>&1; then
-    if bun run "$PROJECT_DIR/tests/test_omp_state_machine.ts" >/dev/null 2>&1; then
-      pass "omp reducer passes (bun run)"
+    bun_cmd=(bun run)
+  elif command -v omp >/dev/null 2>&1; then
+    bun_cmd=(env BUN_BE_BUN=1 omp run)
+  fi
+  if [ "${#bun_cmd[@]}" -gt 0 ]; then
+    if "${bun_cmd[@]}" "$PROJECT_DIR/tests/test_omp_state_machine.ts" >/dev/null 2>&1; then
+      pass "omp reducer passes (${bun_cmd[*]})"
     else
-      fail "omp reducer failed (bun run)"
+      fail "omp reducer failed (${bun_cmd[*]})"
     fi
   else
-    pass "omp reducer skipped (bun not installed)"
+    pass "omp reducer skipped (no bun or omp)"
   fi
 
   # Test core scripts

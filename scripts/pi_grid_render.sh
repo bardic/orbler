@@ -12,10 +12,17 @@
 #
 
 CURRENT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# shellcheck source=./lib.sh
+# shellcheck source=lib.sh
 source "$CURRENT_DIR/lib.sh"
+load_orb_symbols
+
+# Smallest readable cell, and how often the grid redraws
+MIN_CELL_COLS=10
+MIN_CELL_LINES=4
+REFRESH_SEC=1
 
 PANE_LIST_FILE="${1:-}"
+STATE_FILE="$(orbler_runtime_dir || echo /nonexistent)/$ORBLER_STATES_FILE"
 if [ -z "$PANE_LIST_FILE" ] || [ ! -f "$PANE_LIST_FILE" ]; then
   echo "No pane list given"
   sleep 2
@@ -94,8 +101,8 @@ render_once() {
 
   local cell_w=$(((term_cols - (cols - 1)) / cols))
   local cell_h=$(((term_lines - (rows - 1)) / rows))
-  [ "$cell_w" -lt 10 ] && cell_w=10
-  [ "$cell_h" -lt 4 ] && cell_h=4
+  [ "$cell_w" -lt "$MIN_CELL_COLS" ] && cell_w=$MIN_CELL_COLS
+  [ "$cell_h" -lt "$MIN_CELL_LINES" ] && cell_h=$MIN_CELL_LINES
 
   local tmp
   tmp=$(mktemp -d -t orbler-grid-cells-XXXXXX)
@@ -104,7 +111,7 @@ render_once() {
   for pane_id in "${PANES[@]}"; do
     local info state symbol label cellfile
     info=$(tmux display-message -p -t "$pane_id" '#{session_name}:#{window_index}.#{pane_index} #{pane_current_command}' 2>/dev/null || echo "$pane_id")
-    state=$(grep "^${pane_id}:" /tmp/orbler-states 2>/dev/null | cut -d: -f2- || echo "none")
+    state=$(grep "^${pane_id}:" "$STATE_FILE" 2>/dev/null | cut -d: -f2- || echo "none")
     [ -z "$state" ] && state="none"
     symbol=$(get_symbol "$state")
     label="${symbol} ${info}"
@@ -145,7 +152,7 @@ render_once() {
 
 while true; do
   render_once
-  if read -t 1 -n 1 key; then
+  if read -r -t "$REFRESH_SEC" -n 1 key; then
     [ "$key" = "q" ] && break
   fi
 done

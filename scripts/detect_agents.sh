@@ -3,7 +3,8 @@
 # detect_agents.sh — detect coding agents in a process tree
 #
 # Usage: detect_agents.sh <pane_id>
-# Output: agent_type:session_file:state (one line per agent found)
+# Output: agent_type:session_file:state[:detail] (one line per agent found)
+#   detail is only produced with ORBLER_DETAIL=1 (see get_detail in modules)
 #
 
 set -euo pipefail
@@ -12,7 +13,7 @@ CURRENT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 AGENTS_DIR="$CURRENT_DIR/../agents"
 PANE_ID="${1:-}"
 
-# shellcheck source=./lib.sh
+# shellcheck source=lib.sh
 source "$CURRENT_DIR/lib.sh"
 
 if [ -z "$PANE_ID" ]; then
@@ -71,8 +72,10 @@ main() {
     [ ! -f "$module" ] && continue
     [[ "$(basename "$module")" == "template.sh" ]] && continue
     
-    # Source the module
-    # shellcheck source=/dev/null
+    # Source the module (and drop the previous module's optional hooks so
+    # one agent's get_detail never leaks into the next)
+    unset -f get_detail 2>/dev/null || true
+    # shellcheck source=/dev/null  # modules are discovered at runtime
     source "$module"
     
     # Check if this agent type is detectable
@@ -97,7 +100,16 @@ main() {
           state="none"
         fi
         
-        echo "${agent_name}:${session}:${state}"
+        # Optional 4th field: module-provided detail (e.g. "+2 subagents"),
+        # only computed when the caller asks (ORBLER_DETAIL=1, the HUD) —
+        # the watcher polls every pane every few seconds and doesn't need it.
+        local detail=""
+        if [ "${ORBLER_DETAIL:-0}" = "1" ] && [ -n "$session" ] && type get_detail >/dev/null 2>&1; then
+          detail=$(get_detail "$session" "$PANE_ID" 2>/dev/null || true)
+          detail="${detail//:/ }"
+        fi
+
+        echo "${agent_name}:${session}:${state}${detail:+:$detail}"
       fi
     fi
   done

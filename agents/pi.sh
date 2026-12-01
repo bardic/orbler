@@ -18,12 +18,8 @@ detect() {
     flag=$(pid_env_var "$pid" "PI_CODING_AGENT" 2>/dev/null || true)
     [ "$flag" = "true" ] && return 0
 
-    # Check for pi in argv[0] (main process)
-    local first_arg
-    first_arg=$(pid_argv0 "$pid" 2>/dev/null || true)
-    if [ "$first_arg" = "pi" ]; then
-      return 0
-    fi
+    # Main process
+    pid_argv0_is "$pid" pi && return 0
   done <<< "$pids"
 
   return 1
@@ -52,14 +48,13 @@ get_session() {
   # Second: check main pi process and find session by cwd
   while read -r pid; do
     [ -z "$pid" ] && continue
-    local first_arg
-    first_arg=$(pid_argv0 "$pid" 2>/dev/null || true)
-    if [ "$first_arg" = "pi" ]; then
+    if pid_argv0_is "$pid" pi; then
       local pi_cwd
       pi_cwd=$(pid_cwd "$pid" 2>/dev/null || true)
       if [ -n "$pi_cwd" ] && [ -d "$pi_session_dir" ]; then
         local encoded_cwd
-        encoded_cwd=$(echo "$pi_cwd" | sed 's|^/||; s|/|-|g')
+        encoded_cwd="${pi_cwd#/}"
+        encoded_cwd="${encoded_cwd//\//-}"
         local session_subdir="$pi_session_dir/--${encoded_cwd}--"
         if [ -d "$session_subdir" ]; then
           local found
@@ -101,7 +96,7 @@ _get_state_jq() {
   # echo|jq reads of the same object), which dominated per-pane scan cost
   # on the prefix+a hot path.
   local fields
-  fields=$(tail -n 50 "$session_file" 2>/dev/null | jq -rs '
+  fields=$(tail -n "$SESSION_TAIL_LINES" "$session_file" 2>/dev/null | jq -rs '
     [ .[] | select(type == "object") ]
     | sort_by(.timestamp // "")
     | last
@@ -143,7 +138,7 @@ _get_state_jq() {
 _get_state_grep() {
   local session_file="$1"
   local last_message
-  last_message=$(tail -n 50 "$session_file" 2>/dev/null | grep '"type":"message"' | tail -n1)
+  last_message=$(tail -n "$SESSION_TAIL_LINES" "$session_file" 2>/dev/null | grep '"type":"message"' | tail -n1)
 
   if [ -z "$last_message" ]; then
     echo "idle"
