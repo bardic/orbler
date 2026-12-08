@@ -12,6 +12,7 @@ CURRENT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 [ -z "${1:-}" ] && { echo none; exit 0; }
 
-# detect_agents.sh lines: agent:session:state[:detail]
-state=$("$CURRENT_DIR/detect_agents.sh" "$1" 2>/dev/null | head -n1 | cut -d: -f3 || true)
+# detect_agents.sh lines: agent:session:state[:detail] (--first: only the
+# first agent is detected, which is all this script reports)
+state=$("$CURRENT_DIR/detect_agents.sh" --first "$1" 2>/dev/null | head -n1 | cut -d: -f3 || true)
 echo "${state:-none}"

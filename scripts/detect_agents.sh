@@ -2,8 +2,9 @@
 #
 # detect_agents.sh — detect coding agents in a process tree
 #
-# Usage: detect_agents.sh <pane_id>
-# Output: agent_type:session_file:state[:detail] (one line per agent found)
+# Usage: detect_agents.sh [--first] <pane_id>
+# Output: agent_type:session_file:state[:detail] (one line per agent found;
+#   --first stops after the first, for callers that only need one)
 #   detail is only produced with ORBLER_DETAIL=1 (see get_detail in modules)
 #
 
@@ -11,6 +12,14 @@ set -euo pipefail
 
 CURRENT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 AGENTS_DIR="$CURRENT_DIR/../agents"
+
+# --first: stop after the first agent found (pi_state.sh only needs that
+# one; it saves detecting the remaining modules for every pane poll).
+FIRST_ONLY=0
+if [ "${1:-}" = "--first" ]; then
+  FIRST_ONLY=1
+  shift
+fi
 PANE_ID="${1:-}"
 
 # shellcheck source=lib.sh
@@ -89,6 +98,7 @@ main() {
     fi
 
     echo "${agent_name}:${session}:${state}${detail:+:$detail}"
+    [ "$FIRST_ONLY" = "1" ] && break
   done
 }
 

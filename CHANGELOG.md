@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+- OpenCode state now comes from an orbler OpenCode plugin
+  (`hooks/opencode-*.js`) instead of the obsolete JSONL session guess:
+  pane-accurate sidecars from the TUI, plus local `run`/`mini` through the
+  server part. `bin/install` wires the plugin when OpenCode is present;
+  `bin/uninstall` removes it.
+- `bin/install`/`bin/uninstall` handle several agents in one manifest
+  (omp + OpenCode), and uninstall clears every recorded sidecar dir.
+- New `@opencode_stale_after` option.
+- Grid: trim OpenCode's bottom UI (input box with its typed text, model row,
+  bottom rule, key hints) so small cells show conversation, not chrome.
+- Watcher: `@pi_state_interval` now applies live (it was read once at
+  startup), numeric options are sanitized so a bad value can't busy-spin the
+  poll loop, and the grid state file is only rewritten when it changes.
+- `detect_agents.sh --first` stops after the first agent; the watcher's
+  per-pane poll no longer detects the remaining modules it would discard.
+
 ## 1.0.0 — 2026-12-01
 
 First tagged release.

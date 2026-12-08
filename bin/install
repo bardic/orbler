@@ -2,14 +2,18 @@
 #
 # orbler installer
 #
-# Wires the omp state hook (probe-and-gate): only when omp is actually
-# installed, and only into omp's own agent dir. Everything written is
-# recorded in ~/.orbler/manifest.json for reversal via bin/uninstall.
+# Wires the agent state producers (probe-and-gate): only when the agent is
+# actually installed, and only into that agent's own config dir. Everything
+# written is recorded in ~/.orbler/manifest.json for reversal via
+# bin/uninstall.
+#
+#   omp       hooks/pre/omp-state.ts      state in <omp agent dir>/state
+#   opencode  plugins/orbler-state.js     state in ~/.orbler/opencode/state
 #
 # TPM has no install phase (it clones the plugin and runs *.tmux files), so
 # orbler.tmux runs this once, on the first load (no ~/.orbler/installed
 # marker yet). Afterwards run it by hand, e.g. after updating orbler or
-# installing omp: bin/install [--quiet]
+# installing an agent: bin/install [--quiet]
 #
 
 set -euo pipefail
@@ -32,6 +36,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 STATE_DIR="${ORBLER_STATE_DIR:-$HOME/.orbler}"
 mkdir -p "$STATE_DIR"
 PLUGIN_DIR="$(dirname "$SCRIPT_DIR")"
+NOW="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 echo "Installing orbler..."
 
@@ -44,6 +49,9 @@ for dep in "jq:session parsing falls back to grep (slower, less exact)" \
            "python3:the grid view (prefix + A) is unavailable"; do
   command -v "${dep%%:*}" >/dev/null 2>&1 || echo "⚠️  ${dep%%:*} not found — ${dep#*:}"
 done
+
+# One manifest entry per agent: file(s) written + the sidecar dir they own.
+entries=()
 
 # ── omp state hook (probe-and-gate) ──────────────────────────────
 # orbler never writes into another agent's config uninvited: the hook is
@@ -67,27 +75,70 @@ if command -v omp >/dev/null 2>&1; then
     echo "  wrote hooks/pre/omp-state.ts"
   fi
 
-  # Record exactly what was written, for reversal.
-  manifest="$STATE_DIR/manifest.json"
-  {
-    printf '{\n'
-    printf '  "plugin": "orbler",\n'
-    printf '  "installed": [\n'
-    printf '    {\n'
-    printf '      "agent": "omp",\n'
-    printf '      "files": [\n'
-    printf '        "%s"\n' "$omp_agent_dir/hooks/pre/omp-state.ts"
-    printf '      ],\n'
-    printf '      "stateDir": "%s",\n' "$omp_agent_dir/state"
-    printf '      "at": "%s"\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-    printf '    }\n'
-    printf '  ]\n'
-    printf '}\n'
-  } > "$manifest"
-  echo "  recorded in $manifest"
+  entries+=("$(printf '    {\n      "agent": "omp",\n      "files": [\n        "%s"\n      ],\n      "stateDir": "%s",\n      "at": "%s"\n    }' \
+    "$dst" "$omp_agent_dir/state" "$NOW")")
 else
   echo "ℹ️  omp not detected — state hook not wired (no config touched)"
 fi
+
+# ── OpenCode state plugin (probe-and-gate) ──────────────────────
+# Plugin DIR under the global plugins dir: OpenCode discovers index.js as the
+# server part and tui.js as the TUI part ("server and TUI entrypoints kept
+# together"). The shared implementation is state.js. The plugin only writes
+# sidecars under orbler's own state dir.
+opencode_config_dir="${XDG_CONFIG_HOME:-$HOME/.config}/opencode"
+if command -v opencode >/dev/null 2>&1; then
+  echo "→ OpenCode detected — wiring state plugin into $opencode_config_dir/plugins/orbler"
+  opencode_plugin_dir="$opencode_config_dir/plugins/orbler"
+  mkdir -p "$opencode_plugin_dir" "$STATE_DIR/opencode/state"
+
+  # Drop the single-file plugin from an earlier orbler install (only ours).
+  legacy_plugin="$opencode_config_dir/plugins/orbler-state.js"
+  if [ -f "$legacy_plugin" ] && grep -q 'OpenCode state plugin for orbler' "$legacy_plugin" 2>/dev/null; then
+    rm -f "$legacy_plugin"
+    echo "  removed legacy plugins/orbler-state.js"
+  fi
+  # And an earlier name for the shared file inside our own plugin dir.
+  rm -f "$opencode_plugin_dir/state.js"
+
+  for pair in "opencode-index.js:index.js" "opencode-tui.js:tui.js" "opencode-state.js:opencode-state.js"; do
+    src="$PLUGIN_DIR/hooks/${pair%%:*}"
+    dst="$opencode_plugin_dir/${pair#*:}"
+    if [ -f "$dst" ] && cmp -s "$src" "$dst"; then
+      echo "  ${dst##*/} already current"
+    else
+      cp "$src" "$dst"
+      echo "  wrote ${dst#"$opencode_config_dir"/}"
+    fi
+  done
+
+  entries+=("$(printf '    {\n      "agent": "opencode",\n      "files": [\n        "%s",\n        "%s",\n        "%s"\n      ],\n      "stateDir": "%s",\n      "at": "%s"\n    }' \
+    "$opencode_plugin_dir/index.js" "$opencode_plugin_dir/tui.js" "$opencode_plugin_dir/opencode-state.js" \
+    "$STATE_DIR/opencode/state" "$NOW")")
+else
+  echo "ℹ️  OpenCode not detected — state plugin not wired (no config touched)"
+fi
+
+# Record exactly what was written, for reversal.
+manifest="$STATE_DIR/manifest.json"
+{
+  printf '{\n'
+  printf '  "plugin": "orbler",\n'
+  printf '  "installed": [\n'
+  first=1
+  for entry in "${entries[@]}"; do
+    if [ "$first" -eq 1 ]; then
+      first=0
+    else
+      printf ',\n'
+    fi
+    printf '%s' "$entry"
+  done
+  [ "$first" -eq 1 ] || printf '\n'
+  printf '  ]\n'
+  printf '}\n'
+} > "$manifest"
+echo "  recorded in $manifest"
 
 # First-load marker: orbler.tmux only auto-runs this installer while it's absent
 date -u +%Y-%m-%dT%H:%M:%SZ > "$STATE_DIR/installed"

@@ -25,6 +25,31 @@ FULL_SCAN_EVERY=2
 NOTIFY_COOLDOWN_SEC=30
 # Consecutive cycles without a reachable tmux server before giving up
 SERVER_GONE_LIMIT=30
+# Snapshot field meaning "this window has no @pi_window_bg"
+NO_WINDOW_BG="-"
+# Compares unequal to any real value, so the first cycle always writes
+SENTINEL=$'\x01'
+
+# $1 if it is a positive integer, else $2 (a bad tmux option must not turn
+# the poll loop into a busy spin or break head/arith below). 10# avoids
+# bash reading "08" as an invalid octal number.
+int_or() {
+  case "${1:-}" in
+    ''|*[!0-9]*) echo "$2" ;;
+    *)
+      local n=$((10#${1}))
+      if [ "$n" -gt 0 ]; then echo "$n"; else echo "$2"; fi
+      ;;
+  esac
+}
+
+# Is a tmux-style boolean option on?
+enabled() {
+  case "${1:-}" in
+    1|true|on|yes) return 0 ;;
+  esac
+  return 1
+}
 
 RUNTIME_DIR=$(orbler_runtime_dir) || exit 0
 PID_FILE="$RUNTIME_DIR/$ORBLER_PID_FILE"
@@ -36,12 +61,11 @@ echo $$ > "$PID_FILE"
 cleanup() {
   # Only remove the pid file if it's still ours
   [ "$(cat "$PID_FILE" 2>/dev/null)" = "$$" ] && rm -f "$PID_FILE"
-  exit 0
 }
-trap cleanup EXIT INT TERM
-: > "$STATES_FILE"
+trap cleanup EXIT
+trap 'exit 0' INT TERM
 
-INTERVAL=$(tmux_get @pi_state_interval "$ORBLER_DEFAULT_INTERVAL")
+INTERVAL=$(int_or "$(tmux_get @pi_state_interval "$ORBLER_DEFAULT_INTERVAL")" "$ORBLER_DEFAULT_INTERVAL")
 
 declare -A PANE_STATE=()     # pane_id → state, agent panes only
 declare -A LAST_NOTIFIED=()  # pane_id → epoch seconds
@@ -52,19 +76,21 @@ WINDOW_BG_MODE="$ORBLER_DEFAULT_WINDOW_BG_MODE"
 ORBS_MAX="$ORBLER_DEFAULT_ORBS_MAX"
 NOTIFY_ENABLED="$ORBLER_DEFAULT_NOTIFY"
 NOTIFY_CMD="$ORBLER_DEFAULT_NOTIFY_CMD"
-LAST_ORBS=$'\x01'            # sentinel: always write on the first cycle
+LAST_ORBS=$SENTINEL
+LAST_STATES=$SENTINEL
 
 # Re-read user settings every cycle (one tmux call) so changes apply live.
 # notify_cmd is last: read gives it the rest of the line.
 load_config() {
-  local s_th s_wo s_id s_er s_bg b_er b_id b_bg mode max notify cmd
-  IFS='|' read -r s_th s_wo s_id s_er s_bg b_er b_id b_bg mode max notify cmd < <(
-    tmux display-message -p '#{@pi_state_symbol_thinking}|#{@pi_state_symbol_working}|#{@pi_state_symbol_idle}|#{@pi_state_symbol_error}|#{@pi_state_symbol_background}|#{@pi_window_bg_error}|#{@pi_window_bg_idle}|#{@pi_window_bg_background}|#{@pi_window_bg_mode}|#{@pi_orbs_max}|#{@pi_notify}|#{@pi_notify_cmd}' 2>/dev/null
+  local s_th s_wo s_id s_er s_bg b_er b_id b_bg mode max notify cmd interval
+  IFS='|' read -r s_th s_wo s_id s_er s_bg b_er b_id b_bg mode max notify cmd interval < <(
+    tmux display-message -p '#{@pi_state_symbol_thinking}|#{@pi_state_symbol_working}|#{@pi_state_symbol_idle}|#{@pi_state_symbol_error}|#{@pi_state_symbol_background}|#{@pi_window_bg_error}|#{@pi_window_bg_idle}|#{@pi_window_bg_background}|#{@pi_window_bg_mode}|#{@pi_orbs_max}|#{@pi_notify}|#{@pi_notify_cmd}|#{@pi_state_interval}' 2>/dev/null
   )
   STATE_SYMBOL=([thinking]="$s_th" [working]="$s_wo" [idle]="$s_id" [error]="$s_er" [background]="$s_bg")
   WINDOW_BG=([error]="$b_er" [idle]="$b_id" [background]="$b_bg")
   WINDOW_BG_MODE="${mode:-$ORBLER_DEFAULT_WINDOW_BG_MODE}"
-  ORBS_MAX="${max:-$ORBLER_DEFAULT_ORBS_MAX}"
+  ORBS_MAX=$(int_or "$max" "$ORBLER_DEFAULT_ORBS_MAX")
+  INTERVAL=$(int_or "$interval" "$ORBLER_DEFAULT_INTERVAL")
   NOTIFY_ENABLED="${notify:-$ORBLER_DEFAULT_NOTIFY}"
   NOTIFY_CMD="${cmd:-$ORBLER_DEFAULT_NOTIFY_CMD}"
   load_orb_symbols
@@ -116,19 +142,27 @@ send_notification() {
   logger -t orbler -- "$title — $body" 2>/dev/null || true
 }
 
+# True if an attached client is looking at this pane right now.
+pane_is_viewed() {
+  local visible
+  visible=$(tmux display-message -p -t "$1" \
+    '#{&&:#{pane_active},#{&&:#{window_active},#{session_attached}}}' 2>/dev/null)
+  [ "$visible" = "1" ]
+}
+
 # An agent went from busy to finished.
 on_finished() {
   local pane_id="$1" state="$2"
 
   # Nobody looking at it: mark unseen so its window tab stays tinted until
   # the pane gets focus (pi_poll.sh clears the mark).
-  if [ "$(tmux display-message -p -t "$pane_id" '#{&&:#{pane_active},#{&&:#{window_active},#{session_attached}}}' 2>/dev/null)" != "1" ]; then
+  if ! pane_is_viewed "$pane_id"; then
     tmux set-option -pq -t "$pane_id" @pi_unseen 1 2>/dev/null || true
     UNSEEN[$pane_id]=1
   fi
 
   # Notify only for "waiting on you" — not background work still running
-  case "$NOTIFY_ENABLED" in 1|true|on) ;; *) return 0 ;; esac
+  enabled "$NOTIFY_ENABLED" || return 0
   [ "$state" = "idle" ] || return 0
   local now
   now=$(date +%s)
@@ -170,7 +204,7 @@ update_window_colors() {
   local pane wid unseen cur state score
   while read -r pane wid unseen cur; do
     [ -z "$wid" ] && continue
-    [ "$cur" = "-" ] && cur=""
+    [ "$cur" = "$NO_WINDOW_BG" ] && cur=""
     current_bg[$wid]="$cur"
     state="${PANE_STATE[$pane]:-none}"
     case "$WINDOW_BG_MODE" in
@@ -201,17 +235,17 @@ update_window_colors() {
   return 0
 }
 
-# One poll of the panes in $1 (snapshot lines). Full scan = every pane;
-# otherwise only panes already known to run an agent.
+# One poll of the panes in $1 (snapshot lines), $2 = full | incremental.
+# Full scans every pane; incremental only panes already known to run an agent.
 poll() {
-  local snapshot="$1" full="$2"
+  local snapshot="$1" mode="$2"
   local -A next=()
   local pane _wid unseen _bg state prev
   UNSEEN=()
   while read -r pane _wid unseen _bg; do
     [ -z "$pane" ] && continue
     [ "$unseen" = "1" ] && UNSEEN[$pane]=1
-    [ "$full" = "1" ] || [ -n "${PANE_STATE[$pane]:-}" ] || continue
+    [ "$mode" = "full" ] || [ -n "${PANE_STATE[$pane]:-}" ] || continue
 
     state=$("$CURRENT_DIR/pi_state.sh" "$pane" 2>/dev/null || echo none)
     prev="${PANE_STATE[$pane]:-none}"
@@ -222,24 +256,34 @@ poll() {
     [ "$state" != "none" ] && next[$pane]="$state"
   done <<< "$snapshot"
 
+  # Build the new set first (a pane can die mid-cycle), then swap it in.
   PANE_STATE=()
   for pane in "${!next[@]}"; do PANE_STATE[$pane]="${next[$pane]}"; done
 }
 
+# Rewrite the grid's state file only when its content changed. Sorted so an
+# arbitrary associative-array order can't look like a change.
 write_states_file() {
-  local pane
-  for pane in "${!PANE_STATE[@]}"; do
+  local pane content
+  content=$(for pane in "${!PANE_STATE[@]}"; do
     echo "$pane:${PANE_STATE[$pane]}"
-  done > "$STATES_FILE.tmp" && mv "$STATES_FILE.tmp" "$STATES_FILE"
+  done | sort)
+  [ "$content" = "$LAST_STATES" ] && return 0
+  if [ -n "$content" ]; then
+    printf '%s\n' "$content" > "$STATES_FILE.tmp" && mv "$STATES_FILE.tmp" "$STATES_FILE"
+  else
+    : > "$STATES_FILE"
+  fi
+  LAST_STATES="$content"
 }
 
 main() {
-  local cycle=0 gone=0 snapshot full
+  local cycle=0 gone=0 snapshot mode
   while true; do
     # Another watcher took over (or our pid file was removed)
     [ "$(cat "$PID_FILE" 2>/dev/null)" = "$$" ] || exit 0
 
-    if ! snapshot=$(tmux list-panes -a -F '#{pane_id} #{window_id} #{?@pi_unseen,1,0} #{?@pi_window_bg,#{@pi_window_bg},-}' 2>/dev/null); then
+    if ! snapshot=$(tmux list-panes -a -F "#{pane_id} #{window_id} #{?@pi_unseen,1,0} #{?@pi_window_bg,#{@pi_window_bg},$NO_WINDOW_BG}" 2>/dev/null); then
       gone=$((gone + 1))
       [ "$gone" -ge "$SERVER_GONE_LIMIT" ] && exit 0
       sleep "$INTERVAL"
@@ -248,11 +292,11 @@ main() {
     gone=0
 
     load_config
-    full=0
+    mode=incremental
     if [ "${#PANE_STATE[@]}" -eq 0 ] || [ $((cycle % FULL_SCAN_EVERY)) -eq 0 ]; then
-      full=1
+      mode=full
     fi
-    poll "$snapshot" "$full"
+    poll "$snapshot" "$mode"
     write_states_file
     update_orbs
     update_window_colors "$snapshot"

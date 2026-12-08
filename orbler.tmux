@@ -39,6 +39,7 @@ tmux \
   set -goq @pi_window_bg_idle "$ORBLER_DEFAULT_WINDOW_BG_IDLE" \; \
   set -goq @pi_window_bg_background "$ORBLER_DEFAULT_WINDOW_BG_BACKGROUND" \; \
   set -goq @omp_stale_after "$ORBLER_DEFAULT_OMP_STALE_AFTER" \; \
+  set -goq @opencode_stale_after "$ORBLER_DEFAULT_OPENCODE_STALE_AFTER" \; \
   set -gq @pi_state_symbol "" \; \
   set -gq @pi_state none
 # ^ Global fallbacks. The real values are PANE options (set -p) written by

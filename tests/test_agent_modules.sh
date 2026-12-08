@@ -16,6 +16,9 @@ AGENTS_DIR="$PROJECT_DIR/agents"
 TMP_DIR=$(mktemp -d -t orbler-tests-XXXXXX)
 TMP_SESSIONS_DIR="$TMP_DIR/sessions"
 TMP_OMP_DIR="$TMP_DIR/omp"
+# The OpenCode module reads sidecars from $ORBLER_STATE_DIR/opencode/state
+export ORBLER_STATE_DIR="$TMP_DIR/orbler"
+TMP_OPENCODE_DIR="$ORBLER_STATE_DIR/opencode/state"
 
 # Modules get the environment detect_agents.sh provides: lib.sh first
 # shellcheck source=../scripts/lib.sh
@@ -24,8 +27,9 @@ TOTAL=0
 PASSED=0
 FAILED=0
 
-# Live omp-shaped process for liveness-guard tests (argv0 forced to "omp")
+# Live agent-shaped processes for liveness-guard tests (argv0 forced)
 ALIVE_OMP_PID=""
+ALIVE_OPENCODE_PID=""
 
 # ── Helpers ──────────────────────────────────────────────────────
 
@@ -88,6 +92,7 @@ setup_fixtures() {
   fixtures_pi_error    > "$TMP_SESSIONS_DIR/pi_error.jsonl"
 
   setup_omp_fixtures
+  setup_opencode_fixtures
 }
 
 # ── omp fixtures ─────────────────────────────────────────────────
@@ -164,10 +169,83 @@ setup_omp_fixtures() {
   fixtures_omp_sidecar "$TMP_OMP_DIR/state/omp-reuse.json" idle "$$" true "$now"
 }
 
+# ── OpenCode fixtures ───────────────────────────────────────────
+# Current OpenCode keeps sessions in SQLite; orbler reads sidecars written
+# by hooks/opencode-state.js. Fixtures mimic that sidecar schema.
+
+# Spawn a process shaped like the opencode binary: argv0 forced to
+# "opencode". Same double-fork trick as omp, so the ancestor walk stops at it.
+spawn_opencode_shaped() {
+  local marker argv0
+  marker=$(mktemp "${TMPDIR:-/tmp}/opencode_shaped.XXXXXX")
+
+  bash -c 'exec -a opencode sleep 300 & echo "$!" > "$1"' _ "$marker" &
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    if [ -s "$marker" ]; then
+      break
+    fi
+    sleep 0.05 2>/dev/null || true
+  done
+  ALIVE_OPENCODE_PID=$(cat "$marker" 2>/dev/null || true)
+  rm -f "$marker"
+
+  if [ -z "$ALIVE_OPENCODE_PID" ]; then
+    return 1
+  fi
+  argv0=$(tr '\0' '\n' < "/proc/$ALIVE_OPENCODE_PID/cmdline" 2>/dev/null | head -n1 || true)
+  if [ "$argv0" != "opencode" ]; then
+    kill "$ALIVE_OPENCODE_PID" 2>/dev/null || true
+    ALIVE_OPENCODE_PID=""
+    return 1
+  fi
+  return 0
+}
+
+fixtures_opencode_sidecar() {
+  local file="$1" state="$2" pid="$3" active="$4" ts="$5"
+  cat > "$file" <<EOF
+{
+  "version": 1,
+  "state": "$state",
+  "timestamp": $ts,
+  "sessionID": "s-$state",
+  "pid": $pid,
+  "cwd": "/tmp",
+  "pane": "%1",
+  "active": $active
+}
+EOF
+}
+
+setup_opencode_fixtures() {
+  mkdir -p "$TMP_OPENCODE_DIR"
+  local now s
+  now=$(date +%s)
+
+  if spawn_opencode_shaped; then
+    local i=0
+    for s in thinking working idle error; do
+      fixtures_opencode_sidecar "$TMP_OPENCODE_DIR/opencode-$s.json" "$s" "$ALIVE_OPENCODE_PID" true $((now - 100 - i))
+      i=$((i + 1))
+    done
+    # resolution pair: newer-but-inactive must lose to older-but-active
+    fixtures_opencode_sidecar "$TMP_OPENCODE_DIR/opencode-pair_inactive.json" working "$ALIVE_OPENCODE_PID" false $((now + 1000))
+    fixtures_opencode_sidecar "$TMP_OPENCODE_DIR/opencode-pair_active.json" working "$ALIVE_OPENCODE_PID" true $((now - 10))
+  fi
+  # dead writer → crash guard; unallocatable pid
+  fixtures_opencode_sidecar "$TMP_OPENCODE_DIR/opencode-dead.json" working 999999999 true "$now"
+  # alive pid that is NOT opencode (this test runner) → pid-reuse guard
+  fixtures_opencode_sidecar "$TMP_OPENCODE_DIR/opencode-reuse.json" idle "$$" true "$now"
+}
+
 teardown_fixtures() {
   if [ -n "$ALIVE_OMP_PID" ]; then
     kill "$ALIVE_OMP_PID" 2>/dev/null || true
     ALIVE_OMP_PID=""
+  fi
+  if [ -n "$ALIVE_OPENCODE_PID" ]; then
+    kill "$ALIVE_OPENCODE_PID" 2>/dev/null || true
+    ALIVE_OPENCODE_PID=""
   fi
   rm -rf "$TMP_DIR"
 }
@@ -302,6 +380,41 @@ test_claude_subagents() {
   check_eq "claude: counts only running, non-stale subagents" "+1 subagent" "$(claude_fn get_detail "$sess")"
 }
 
+# ── OpenCode tests ──────────────────────────────────────────────
+
+test_opencode_detect() {
+  [ -z "$ALIVE_OPENCODE_PID" ] && return 0
+  check_eq "opencode:detect finds opencode-shaped pid" yes \
+    "$(detect "$ALIVE_OPENCODE_PID" >/dev/null 2>&1 && echo yes || echo no)"
+  check_eq "opencode:detect rejects non-opencode pid" no \
+    "$(detect "$$" >/dev/null 2>&1 && echo yes || echo no)"
+}
+
+test_opencode_state_parsing() {
+  local d="$TMP_OPENCODE_DIR" s
+
+  if [ -z "$ALIVE_OPENCODE_PID" ]; then
+    echo "    note: opencode-shaped process unavailable — live-pid parse tests skipped"
+  else
+    for s in thinking working idle error; do
+      check_eq "opencode:get_state($s) -> $s" "$s" "$(get_state "$d/opencode-$s.json" 2>/dev/null)"
+    done
+  fi
+
+  # Crash guard (dead writer), pid-reuse guard (alive but not opencode)
+  check_eq "opencode:get_state(dead pid) -> none" none "$(get_state "$d/opencode-dead.json" 2>/dev/null)"
+  check_eq "opencode:get_state(reused pid) -> none" none "$(get_state "$d/opencode-reuse.json" 2>/dev/null)"
+}
+
+test_opencode_session_resolution() {
+  [ -z "$ALIVE_OPENCODE_PID" ] && return 0
+  local d="$TMP_OPENCODE_DIR"
+  check_eq "opencode:resolution prefers active over newer-inactive" \
+    "$d/opencode-pair_active.json" "$(get_session "$ALIVE_OPENCODE_PID" 2>/dev/null)"
+  check_eq "opencode:resolution ignores other pids" \
+    "" "$(get_session 123456 2>/dev/null)"
+}
+
 # ── Test Runner ──────────────────────────────────────────────────
 
 run_module_tests() {
@@ -324,6 +437,11 @@ run_module_tests() {
   case "$module_name" in
     pi)     test_pi_state_parsing ;;
     claude) test_claude_subagents ;;
+    opencode)
+      test_opencode_detect
+      test_opencode_state_parsing
+      test_opencode_session_resolution
+      ;;
     omp)
       test_omp_detect
       test_omp_state_parsing
@@ -364,6 +482,24 @@ main() {
       "$("${bun_cmd[@]}" "$PROJECT_DIR/tests/test_omp_state_machine.ts" >/dev/null 2>&1 && echo yes || echo no)"
   else
     echo "  - omp reducer (skipped: no bun or omp)"
+  fi
+
+  # OpenCode state reducer — plain ESM, runs on node
+  echo "── opencode reducer (node) ──"
+  if has_cmd node; then
+    check_eq "opencode reducer passes (node)" yes \
+      "$(node "$PROJECT_DIR/tests/test_opencode_state_machine.mjs" >/dev/null 2>&1 && echo yes || echo no)"
+  else
+    echo "  - opencode reducer (skipped: no node)"
+  fi
+
+  # Grid bottom-chrome trimming (pi_grid.content_end)
+  echo "── grid trimming (python) ──"
+  if has_cmd python3; then
+    check_eq "grid trimming passes (python3)" yes \
+      "$(python3 "$PROJECT_DIR/tests/test_grid.py" >/dev/null 2>&1 && echo yes || echo no)"
+  else
+    echo "  - grid trimming (skipped: no python3)"
   fi
 
   teardown_fixtures

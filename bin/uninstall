@@ -18,14 +18,17 @@ fi
 
 removed=0
 
-# Files to delete (jq, else grep fallback)
+# Files and state dirs recorded by bin/install (jq, else grep fallback)
 scrubbed_files=""
+state_dirs=""
 if command -v jq >/dev/null 2>&1; then
   scrubbed_files=$(jq -r '.installed[].files[]?' "$manifest" 2>/dev/null || true)
-  state_dir=$(jq -r '.installed[].stateDir? // empty' "$manifest" 2>/dev/null | head -n1)
+  state_dirs=$(jq -r '.installed[].stateDir? // empty' "$manifest" 2>/dev/null || true)
 else
-  scrubbed_files=$(grep -o '"files"[[:space:]]*:[[:space:]]*\[[^]]*\]' "$manifest" 2>/dev/null | grep -o '"[^"]*\.ts"' | tr -d '"')
-  state_dir=$(grep -o '"stateDir"[[:space:]]*:[[:space:]]*"[^"]*"' "$manifest" 2>/dev/null | head -n1 | sed -E 's/.*"stateDir"[[:space:]]*:[[:space:]]*"([^"]*)".*/\1/')
+  scrubbed_files=$(grep -o '"files"[[:space:]]*:[[:space:]]*\[[^]]*\]' "$manifest" 2>/dev/null \
+    | grep -oE '"[^"]*\.(ts|js)"' | tr -d '"')
+  state_dirs=$(grep -o '"stateDir"[[:space:]]*:[[:space:]]*"[^"]*"' "$manifest" 2>/dev/null \
+    | sed -E 's/.*"stateDir"[[:space:]]*:[[:space:]]*"([^"]*)".*/\1/')
 fi
 
 while IFS= read -r f; do
@@ -34,31 +37,36 @@ while IFS= read -r f; do
     rm -f "$f"
     echo "  removed $f"
     removed=1
+    # Drop the plugin/hook dir when orbler's file was its only content
+    rmdir "$(dirname "$f")" 2>/dev/null || true
   fi
-  # Legacy companion from pre-single-file installs (same dir, orbler-owned).
-  legacy="${f%/*}/omp-state-machine.ts"
-  if [ -n "$legacy" ] && [ -f "$legacy" ]; then
-    rm -f "$legacy"
-    echo "  removed $legacy"
-    removed=1
+  # Legacy companion from pre-single-file omp installs (same dir, orbler-owned).
+  if [ "${f##*/}" = "omp-state.ts" ]; then
+    legacy="${f%/*}/omp-state-machine.ts"
+    if [ -f "$legacy" ]; then
+      rm -f "$legacy"
+      echo "  removed $legacy"
+      removed=1
+    fi
   fi
 done <<< "$scrubbed_files"
 
-# Sidecars + state dir
-if [ -n "$state_dir" ] && [ -d "$state_dir" ]; then
-  omp_files=0
-  for f in "$state_dir"/omp-*.json; do
+# Sidecars + state dirs
+while IFS= read -r state_dir; do
+  [ -n "$state_dir" ] && [ -d "$state_dir" ] || continue
+  sidecars=0
+  for f in "$state_dir"/*.json; do
     if [ -f "$f" ]; then
       rm -f "$f"
-      omp_files=$((omp_files + 1))
+      sidecars=$((sidecars + 1))
     fi
   done
-  if [ "$omp_files" -gt 0 ]; then
-    echo "  removed $omp_files sidecar(s) from $state_dir"
+  if [ "$sidecars" -gt 0 ]; then
+    echo "  removed $sidecars sidecar(s) from $state_dir"
     removed=1
   fi
   rmdir "$state_dir" 2>/dev/null || true
-fi
+done <<< "$state_dirs"
 
 rm -f "$manifest" "$manifest_dir/installed"
 

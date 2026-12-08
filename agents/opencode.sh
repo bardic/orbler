@@ -1,161 +1,139 @@
 #!/usr/bin/env bash
 #
 # OpenCode Agent Module
-# Detects OpenCode CLI processes and parses session state
+# Detects OpenCode CLI processes and reads state sidecars written by the
+# orbler OpenCode plugin (hooks/opencode-state.js):
+#   <ORBLER_STATE_DIR>/opencode/state/opencode-<pid>.json
 #
-# Best effort: session JSONL from $OPENCODE_SESSION_FILE / $OPEN_CODE_SESSION,
-# ~/.opencode/sessions/ or <cwd>/.opencode/*/sessions/.
+# The plugin is the reliable source: current OpenCode keeps sessions in
+# SQLite, not the JSONL files this module used to guess at. Sidecars carry
+# the writer pid, so a pane resolves its own TUI process exactly.
 #
 
-# Detect if OpenCode is running
+# Absolute state dir (ORBLER_STATE_DIR lets tests/sandboxes relocate it)
+opencode_state_dir() {
+  echo "${ORBLER_STATE_DIR:-$HOME/.orbler}/opencode/state"
+}
+
+# Is this pid an OpenCode process?
+_is_opencode_pid() {
+  local pid="$1" cmdline tok
+  pid_argv0_is "$pid" opencode open-code && return 0
+  cmdline=$(pid_cmdline "$pid" 2>/dev/null || true)
+  [ -z "$cmdline" ] && return 1
+  for tok in $cmdline; do
+    case "${tok##*/}" in
+      opencode) return 0 ;;
+    esac
+  done
+  return 1
+}
+
+# Is pid $1 one of the newline-separated pids in $2?
+_pid_in_list() {
+  local needle="$1" pid
+  while read -r pid; do
+    [ "$pid" = "$needle" ] && return 0
+  done <<< "$2"
+  return 1
+}
+
+# Detect if OpenCode is running in the given process tree
 detect() {
-  local pids="$1"
-
+  local pids="$1" pid
   while read -r pid; do
     [ -z "$pid" ] && continue
-
-    pid_argv0_is "$pid" opencode open-code && return 0
-
-    # Check environment (Linux only)
-    local env_flag
-    env_flag=$(pid_env_var "$pid" "OPENCODE_ENTRYPOINT" 2>/dev/null || true)
-    [ "$env_flag" = "cli" ] && return 0
+    _is_opencode_pid "$pid" && return 0
   done <<< "$pids"
-
   return 1
 }
 
-# Get session file
-get_session() {
-  local pids="$1"
-  local session_file=""
-
-  # Method 1: Check environment for session file (Linux only)
-  while read -r pid; do
-    [ -z "$pid" ] && continue
-    session_file=$(pid_env_var "$pid" "OPENCODE_SESSION_FILE" 2>/dev/null || true)
-    if [ -n "$session_file" ] && [ -f "$session_file" ]; then
-      echo "$session_file"
-      return 0
-    fi
-    session_file=$(pid_env_var "$pid" "OPEN_CODE_SESSION" 2>/dev/null || true)
-    if [ -n "$session_file" ] && [ -f "$session_file" ]; then
-      echo "$session_file"
-      return 0
-    fi
-  done <<< "$pids"
-
-  # Method 2: Check standard locations
-  session_file=$(newest_jsonl "$HOME/.opencode/sessions")
-  if [ -n "$session_file" ] && [ -f "$session_file" ]; then
-    echo "$session_file"
-    return 0
-  fi
-
-  # Method 3: Check current directory
-  while read -r pid; do
-    [ -z "$pid" ] && continue
-    local cwd
-    cwd=$(pid_cwd "$pid" 2>/dev/null || true)
-    [ -z "$cwd" ] && continue
-
-    if [ -d "$cwd/.opencode" ]; then
-      session_file=$(ls -t "$cwd/.opencode/"*/sessions/*.jsonl 2>/dev/null | head -n1)
-      if [ -n "$session_file" ] && [ -f "$session_file" ]; then
-        echo "$session_file"
-        return 0
-      fi
-    fi
-  done <<< "$pids"
-
-  return 1
-}
-
-# Parse OpenCode state
-get_state() {
-  session_state "$1" _opencode_get_state_jq _opencode_get_state_grep
-}
-
-_opencode_get_state_jq() {
-  local session_file="$1"
-  local last_msg
-
-  # One jq pass for role + stop reason
-  last_msg=$(tail -n "$SESSION_TAIL_LINES" "$session_file" 2>/dev/null | jq -rs '
-    [.[] | select(.role != null or .type == "message")]
-    | sort_by(.timestamp // .created_at // "")
-    | last
-    | if . == null then empty
-      else [(.role // .type // "none"), (.stop_reason // .stopReason // "none")] | @tsv
-      end
-  ')
-
-  if [ -z "$last_msg" ]; then
-    echo "idle"
-    return 0
-  fi
-
-  local role stop_reason
-  IFS=$'\t' read -r role stop_reason <<< "$last_msg"
-
-  case "$role" in
-    user)
-      echo "thinking"
-      ;;
-    assistant)
-      case "$stop_reason" in
-        tool_calls|tool_use|tool_calls_pending)
-          echo "working"
-          ;;
-        stop|end|complete)
-          echo "idle"
-          ;;
-        error)
-          echo "error"
-          ;;
-        *)
-          echo "thinking"
-          ;;
-      esac
-      ;;
-    tool|tool_result)
-      echo "thinking"
-      ;;
-    system)
-      echo "idle"
-      ;;
-    *)
-      echo "idle"
-      ;;
-  esac
-}
-
-_opencode_get_state_grep() {
-  local session_file="$1"
-  local last_line
-
-  last_line=$(tail -n "$SESSION_TAIL_LINES" "$session_file" 2>/dev/null | grep -E '"role":|"type":' | tail -n1)
-
-  if [ -z "$last_line" ]; then
-    echo "idle"
-    return 0
-  fi
-
-  if echo "$last_line" | grep -q '"role":"user"'; then
-    echo "thinking"
-  elif echo "$last_line" | grep -q '"role":"assistant"'; then
-    if echo "$last_line" | grep -qE 'tool_call|tool_use'; then
-      echo "working"
-    elif echo "$last_line" | grep -qE '"stop_reason":"stop"|"stopReason":"stop"'; then
-      echo "idle"
-    else
-      echo "thinking"
-    fi
-  elif echo "$last_line" | grep -qE '"role":"tool"'; then
-    echo "thinking"
+# Read one field from a sidecar (jq, else grep fallback). Output is
+# single-line. Uses has($f), not `// empty`: jq's `//` treats `false` as
+# empty, which would misread an "active": false sidecar as active.
+_opencode_field() {
+  local file="$1" field="$2" value=""
+  if has_cmd jq; then
+    value=$(jq -r --arg f "$field" 'if has($f) then .[$f] else empty end' "$file" 2>/dev/null || true)
   else
-    echo "idle"
+    value=$(grep -o "\"$field\"[[:space:]]*:[[:space:]]*[^,}]*" "$file" 2>/dev/null | head -n1 | sed -E 's/^.*:[[:space:]]*"?([^",}]*).*/\1/')
   fi
+  printf '%s' "$value"
+}
+
+# Get the sidecar for the pane's OpenCode process: files whose .pid is in
+# the pane's process tree, newest first, preferring .active == true (an
+# absent field counts as active).
+get_session() {
+  local pids="$1" state_dir f fpid factive fts
+  local best="" best_active="" best_ts="-1"
+  state_dir=$(opencode_state_dir)
+  [ -d "$state_dir" ] || return 1
+
+  for f in "$state_dir"/opencode-*.json; do
+    [ -f "$f" ] || continue
+    fpid=$(_opencode_field "$f" "pid")
+    [ -n "$fpid" ] || continue
+    _pid_in_list "$fpid" "$pids" || continue
+    factive=$(_opencode_field "$f" "active")
+    [ -n "$factive" ] || factive="true"
+    fts=$(_opencode_field "$f" "timestamp")
+    [ -n "$fts" ] || fts="0"
+    if [ -z "$best" ] \
+      || { [ "$factive" = "true" ] && [ "$best_active" != "true" ]; } \
+      || { [ "$factive" = "$best_active" ] && [ "$fts" -gt "$best_ts" ] 2>/dev/null; }; then
+      best="$f"; best_active="$factive"; best_ts="$fts"
+    fi
+  done
+
+  [ -n "$best" ] || return 1
+  echo "$best"
+}
+
+# Parse state from the sidecar; validates writer liveness.
+# Args: $1 = sidecar path ($2, the pane id, is unused)
+# Output: thinking | working | background | idle | error | none
+get_state() {
+  local session_file="$1"
+  local state pid ts now stale cmdline
+
+  if [ ! -f "$session_file" ]; then
+    echo "none"
+    return 0
+  fi
+
+  state=$(_opencode_field "$session_file" "state")
+  pid=$(_opencode_field "$session_file" "pid")
+  ts=$(_opencode_field "$session_file" "timestamp")
+
+  case "$state" in
+    thinking|working|background|idle|error) ;;
+    *) echo "none"; return 0 ;;
+  esac
+
+  # Liveness guard: a dead or reused pid means a stale sidecar.
+  if [ -z "$pid" ] || [ "$pid" -le 0 ] 2>/dev/null; then
+    echo "none"; return 0
+  fi
+  kill -0 "$pid" 2>/dev/null || { echo "none"; return 0; }
+
+  cmdline=$(pid_cmdline "$pid" 2>/dev/null || true)
+  if [ -n "$cmdline" ]; then
+    _is_opencode_pid "$pid" || { echo "none"; return 0; }
+    echo "$state"
+    return 0
+  fi
+
+  # cmdline unreadable (blind env): TTL fallback for busy states only —
+  # an idle session legitimately stops writing.
+  if [ "$state" != "idle" ] && [ -n "$ts" ] && [ "$ts" -eq "$ts" ] 2>/dev/null; then
+    stale=$(tmux_get "@opencode_stale_after" "$ORBLER_DEFAULT_OPENCODE_STALE_AFTER")
+    now=$(date +%s)
+    if [ $((now - ts)) -gt "$stale" ] 2>/dev/null; then
+      echo "none"; return 0
+    fi
+  fi
+  echo "$state"
 }
 
 # Get display name

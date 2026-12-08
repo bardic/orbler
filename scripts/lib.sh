@@ -31,6 +31,7 @@ ORBLER_DEFAULT_WINDOW_BG_ERROR="#fb4934"
 ORBLER_DEFAULT_WINDOW_BG_IDLE="#fabd2f"
 ORBLER_DEFAULT_WINDOW_BG_BACKGROUND="#83a598"
 ORBLER_DEFAULT_OMP_STALE_AFTER=30  # @omp_stale_after: seconds a busy omp state file may go unwritten
+ORBLER_DEFAULT_OPENCODE_STALE_AFTER=30  # @opencode_stale_after: same, for OpenCode sidecars
 
 # State symbols — defaults for both @pi_state_symbol_<state> (status text)
 # and @pi_orb_symbol_<state> (orbs, HUD, grid). Only "none" differs: the

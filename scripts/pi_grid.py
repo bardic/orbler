@@ -63,6 +63,15 @@ WRAP_MARGIN = 4  # agents leave a column or few free at the right edge
 OMP_INPUT = "▎"
 OMP_CHROME_SCAN = 8  # lines from the bottom to look for omp's input editor
 
+# OpenCode's bottom UI: an input box drawn with ┃ (its typed text included),
+# a model row, a ╹▀▀ bottom rule and a ⬝⬝⬝ … esc interrupt … ctrl+p commands
+# hint row. The box is bounded, so it can't be trimmed by the generic
+# chrome loop below: conversation lines also start with ┃.
+OPENCODE_CHROME_SCAN = 14  # lines from the bottom to look for the UI
+OPENCODE_HINT_RE = re.compile(r"esc interrupt|ctrl\+p commands")
+OPENCODE_RULE_RE = re.compile(r"^\s*╹?▀{4,}")
+OPENCODE_INPUT_RE = re.compile(r"^\s*[┃│](?:\s|$)")
+
 # The coding agent's own bottom UI (input bar, rules, status/permission
 # lines). Stripped from the bottom of a capture before taking the last N
 # lines, so it doesn't eat a small cell.
@@ -595,6 +604,33 @@ def layout(n, w, h):
 
 # ── Rendering ────────────────────────────────────────────────────────────────
 
+def opencode_end(lines, end):
+    """Index just past the conversation, before OpenCode's bottom UI.
+
+    Anchored on the hint row / bottom rule (both unique to the UI), then
+    walks up over the rule, the model row and the input box (┃ lines, with
+    any typed text), plus one separator blank. Conversation lines also use
+    ┃, so only the bounded block directly above the anchor is removed."""
+    start = max(0, end - OPENCODE_CHROME_SCAN)
+    anchor = None
+    for i in range(end - 1, start - 1, -1):
+        if OPENCODE_HINT_RE.search(lines[i]) or OPENCODE_RULE_RE.match(lines[i]):
+            anchor = i
+            break
+    if anchor is None:
+        return end
+
+    i = anchor
+    while i > 0 and (OPENCODE_HINT_RE.search(lines[i - 1])
+                    or OPENCODE_RULE_RE.match(lines[i - 1])):
+        i -= 1
+    while i > 0 and OPENCODE_INPUT_RE.match(lines[i - 1]):
+        i -= 1
+    if i > 0 and not lines[i - 1].strip():
+        i -= 1
+    return min(end, i)
+
+
 def content_end(lines):
     """Index just past the last conversation line, i.e. before the agent's
     bottom chrome."""
@@ -612,7 +648,7 @@ def content_end(lines):
             while end > 0 and CHROME_RE.search(lines[end - 1]):
                 end -= 1
             break
-    return end
+    return opencode_end(lines, end)
 
 
 def cell_body(raw, pane_w, inner_w, inner_h):

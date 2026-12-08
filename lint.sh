@@ -73,6 +73,16 @@ else
   fi
 fi
 
+# ── JavaScript (OpenCode plugin) ─────────────────────────────────────────────
+echo "javascript"
+if command -v node >/dev/null 2>&1; then
+  for f in hooks/opencode-*.js; do
+    check "node --check $f" node --check "$f"
+  done
+else
+  skip "javascript" "node not installed"
+fi
+
 # ── Python ───────────────────────────────────────────────────────────────────
 echo "python"
 if command -v python3 >/dev/null 2>&1; then
