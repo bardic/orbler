@@ -1,206 +1,178 @@
 # orbler
 
-A tmux plugin that shows what your coding agents are doing. It supports
-pi, Claude Code, OpenCode and omp, puts an orb per agent in the status bar,
-and gives you a HUD to jump to whichever one needs you.
+A tmux plugin that shows what your coding agents are doing — pi, Claude Code,
+OpenCode, and omp — with orbs in the status bar, a HUD to jump to whichever one
+needs you, a live grid view, and an interactive sidebar pane with per-agent
+details.
 
-| State | Default orb | Meaning |
-|-------|:-----------:|---------|
-| `error`      | ⚠️ | failed or refused |
-| `idle`       | 🟢 | finished, waiting on you |
-| `background` | 🔵 | turn ended, but work it started is still running |
-| `working`    | 🟡 | running a tool |
-| `thinking`   | 🔴 | waiting on the model |
+![Status bar with agent orbs](screenshots/status-bar.png)
 
-Most urgent first. Orbs, the HUD and window tints all use that order.
+> herdr and the ike are super cool, but I just needed a small tmux HUD.
+
+## States
+
+Most urgent first. Orbs, HUD order, and window tints all use this order.
+
+| State | Orb | Meaning |
+|-------|:---:|---------|
+| `error` | ⚠️ | failed or refused |
+| `idle` | 🟢 | finished, waiting on you |
+| `background` | 🔵 | turn ended, work it started still running |
+| `working` | 🟡 | running a tool |
+| `thinking` | 🔴 | waiting on the model |
+| `none` | ⚪ | no agent |
 
 ## Install
 
-With [TPM](https://github.com/tmux-plugins/tpm) (orbler lives on GitLab, so
-use the full URL):
+**TPM** (`~/.tmux.conf`):
 
 ```tmux
 set -g @plugin 'git@gitlab.com:openbracket/orbler.git'
 set -g status-right '#{@pi_orbs} | %H:%M'
 ```
 
-Reload (`tmux source-file ~/.tmux.conf`) and press `prefix + I`.
+Reload (`tmux source-file`) and press `prefix + I`.
 
-Without TPM:
+**Without TPM:**
 
 ```tmux
 run-shell '~/path/to/orbler/orbler.tmux'
 set -g status-right '#{@pi_orbs} | %H:%M'
 ```
 
-The first load runs `bin/install` once. It sets script permissions, reports
-missing optional tools, and connects the state producers for any supported
-agent it finds (the [omp hook](#agents) and the [OpenCode plugin](#agents)).
-After that, run `bin/install` yourself after updating orbler or installing a
-new agent.
-
-**Uninstall:** run `bin/uninstall`, then remove the `@plugin` line. It removes
-exactly what `bin/install` recorded in `~/.orbler/manifest.json`.
+The first load runs `bin/install` once — it sets script permissions, reports
+missing optional tools, and connects the state producers (omp hook, OpenCode
+plugin) for any agent it finds. Run `bin/install` again after updating orbler
+or installing a new agent.
 
 ## Usage
 
-### Status bar
+| Key | What it does |
+|-----|--------------|
+| `prefix + a` | Open the HUD — every agent, most urgent first. Enter jumps to it. |
+| `prefix + A` | Open the live grid — every agent pane in a box, `1`–`9` to jump, `q` to close. |
+| `prefix + S` | Toggle the sidebar pane — one block per agent with its running subagents and cwd. Interactive: `j`/`k` or the mouse wheel move, `enter` jumps, `/` filters (live, with editing), `q` closes; while focused the selected agent's window tab is marked, otherwise the list follows the active tab. |
+| `prefix + F` | One global sidebar: wrap your tmux in a nested frame; press again to leave. |
+| `#{@pi_orbs}` | One orb per agent pane in the status bar (up to `@pi_orbs_max`, then `+`). |
+| `#{@pi_state_symbol} #{@pi_state}` | The active pane's own state (pane option, per client). |
 
-`#{@pi_orbs}` shows one orb per agent pane, most urgent first, up to
-`@pi_orbs_max`, then `+`.
+![HUD popup](screenshots/hud.png)
 
-The active pane's own state is available too. `#{@pi_state}` and
-`#{@pi_state_symbol}` are pane options, so each client sees its own pane:
+### Status line
 
-```tmux
-set -g status-right '#{@pi_state_symbol} #{@pi_state} | #{@pi_orbs} | %H:%M'
-```
-
-### HUD: `prefix + a`
-
-A popup listing every agent, most urgent first, with its name,
-`session:window.pane` and directory. Enter jumps to it. Rows show running
-subagents, e.g. `🔵 background (claude +2 subagents)`. It uses fzf, or a
-native tmux menu without fzf (or with `@pi_hud_mode menu`).
-
-### Grid: `prefix + A`
-
-A popup with a live, read-only view of every agent pane, each in a box whose
-border and title show its state. `1`-`9` jump to that pane, `q` closes. Needs
-`python3`. Colours follow your tmux theme.
-
-### Window tabs
-
-orbler sets the window option `@pi_window_bg` when a window needs you, and
-unsets it otherwise. Use it in your window format (after your theme):
+`#{@pi_agents}` is a compact named summary (`🔴 pi · 🟢 claude +2 · 🟡 omp`,
+most urgent first, updated by the watcher). With tmux 3.1+ it fits nicely on a
+second status line that stays visible across windows:
 
 ```tmux
-setw -g window-status-format "#{?@pi_window_bg,#[fg=black#,bg=#{@pi_window_bg}],} #I:#W "
+set -g status 2
+set -g status-format[1] '#{@pi_agents}'
 ```
 
-With the default `@pi_window_bg_mode unseen`, a tab is tinted only when its
-agent finished while you weren't looking, and clears once you focus the pane.
-`always` tints any finished agent; `off` disables it.
+### One sidebar for every window
 
-### Notifications
+tmux panes belong to a window, so a single pane can't be shown in all of
+them. `prefix + F` wraps the server in a frame instead: the sidebar on the
+left, and on the right a nested tmux client running the session you came
+from. You keep using tmux normally inside it, and the sidebar stays put
+across windows.
 
-When an agent goes from busy to `idle`, orbler sends a desktop notification
-(at most one per pane per 30 s). It tries, in order:
+Trade-offs: the inner tmux owns the prefix, so press it twice to reach the
+frame (`prefix prefix + F` leaves again); the frame hides its own status line
+so you don't get two. `@pi_sidebar_mode all` is the no-nesting alternative
+(one sidebar per window).
 
-1. `@pi_notify_cmd` (default `notify-send`, may include arguments)
-2. macOS `osascript`
-3. `$TMUX_AGENT_HUD_NOTIFY_HOOK` (run with the window info and pane id)
-4. `mail` to `$NOTIFY_EMAIL`
-5. syslog (`logger`)
+### Sidebar selection on the tab
+
+The sidebar marks the window of its selected agent with the window option
+`@pi_sidebar_sel`, so the tab shows where `enter` would jump. Add it to
+`window-status-format` in front of the state tint:
+
+```tmux
+setw -g window-status-format "#{?@pi_sidebar_sel,#[bg=#A3BE8C,fg=#2E3440,bold],#{?@pi_window_bg,#[fg=#2E3440,bg=#{@pi_window_bg},bold],#[fg=#4C566A,bg=#2E3440]}} #I:#W "
+```
+
+Pick a colour distinct from your current-window tab (`window-status-current-format`):
+the sidebar marker and "this is the active window" should not look alike.
+
+The marker holds the sidebar's pane id. It is set only while the sidebar has
+focus and is removed when the selection moves or the sidebar exits; while it
+is blurred, the list follows the active tab instead.
+
+![Live grid view](screenshots/grid.png)
 
 ## Configuration
 
-All optional. Set them in `~/.tmux.conf` before the plugin loads.
+All optional. Set in `~/.tmux.conf` before the plugin loads.
 
 | Option | Default | |
-|--------|---------|-|
-| `@pi_state_interval` | `5` | seconds between polls |
+|--------|---------|---|
+| `@pi_state_interval` | `5` | seconds between watcher polls |
 | `@pi_orbs_max` | `5` | orbs shown before `+` |
 | `@pi_hud_key` | `a` | HUD key (after prefix) |
 | `@pi_grid_key` | `A` | grid key (after prefix) |
+| `@pi_sidebar_key` | `S` | sidebar toggle key (after prefix) |
+| `@pi_sidebar_width` | `24` | sidebar width in columns |
+| `@pi_sidebar_interval` | `2` | seconds between sidebar checks |
+| `@pi_sidebar_mode` | `window` | `window` toggles the current window; `all` opens/closes every window and keeps new windows populated |
+| `@pi_frame_key` | `F` | global-sidebar (nested frame) key (after prefix) |
 | `@pi_hud_mode` | `popup` | `popup` (fzf) or `menu` (tmux menu) |
-| `@pi_hud_height` | `auto` | max HUD rows; `auto` fits the list, up to 1/3 of the screen |
-| `@pi_notify` | `1` | `0` disables notifications |
-| `@pi_notify_cmd` | `notify-send` | see [Notifications](#notifications) |
-| `@pi_window_bg_mode` | `unseen` | `unseen`, `always` or `off` |
+| `@pi_hud_height` | `auto` | max HUD rows; `auto` fits up to 1/3 of screen |
+| `@pi_notify` | `1` | `0` disables desktop notifications |
+| `@pi_notify_cmd` | `notify-send` | notification command (may include args) |
+| `@pi_window_bg_mode` | `unseen` | `unseen`, `always`, or `off` |
 | `@pi_window_bg_idle` | `#fabd2f` | tab colour: finished |
 | `@pi_window_bg_error` | `#fb4934` | tab colour: error |
 | `@pi_window_bg_background` | `#83a598` | tab colour: background work |
-| `@pi_orb_symbol_<state>` | see [table](#orbler) | orbs, HUD and grid; `<state>` is `thinking`, `working`, `background`, `idle`, `error` or `none` (default ⚪) |
-| `@pi_state_symbol_<state>` | same as the orbs | `#{@pi_state_symbol}`; `none` shows nothing |
 | `@omp_stale_after` | `30` | omp: seconds before a busy state file is stale |
-| `@opencode_stale_after` | `30` | OpenCode: same, for its sidecars |
+| `@opencode_stale_after` | `30` | OpenCode: same, for sidecars |
+| `@pi_orb_symbol_<state>` | see table | orb symbol per state |
+| `@pi_state_symbol_<state>` | same as orbs | `#{@pi_state_symbol}` per state |
 
-Styling follows tmux's `popup-style`, `popup-border-style`, `menu-style`,
-`menu-selected-style` and `menu-border-style`. Override orbler's alone with
-`@pi_hud_style`, `@pi_hud_border_style`, `@pi_hud_menu_style`,
-`@pi_hud_menu_selected_style` and `@pi_hud_menu_border_style`.
-
-Example:
-
-```tmux
-set -g @pi_orb_symbol_thinking "🧠"
-set -g @pi_orb_symbol_working "🔨"
-set -g @pi_orb_symbol_idle "✨"
-set -g @pi_orb_symbol_error "❌"
-set -g @pi_window_bg_idle "#EBCB8B"
-```
+Override popup/menu styling with `@pi_hud_style`, `@pi_hud_border_style`,
+`@pi_hud_menu_style`, `@pi_hud_menu_selected_style`,
+`@pi_hud_menu_border_style`.
 
 ## Agents
 
-orbler walks each pane's process tree, then reads state from where each
-agent records it:
+orbler walks each pane's process tree, then reads state from where each agent
+records it:
 
 | Agent | Detected by | State from |
 |-------|-------------|------------|
-| pi | `pi` executable or `PI_CODING_AGENT=true` | session JSONL (`$PI_SESSION_FILE`, else `~/.pi/agent/sessions/`) |
-| Claude Code | `claude` executable or `CLAUDE_CODE_ENTRYPOINT=cli` | session JSONL in `~/.claude/projects/`; background shells and subagents from its session files |
-| OpenCode | `opencode` executable | sidecars written by orbler's OpenCode plugin |
-| omp | `omp` in the command line | state files written by orbler's omp hook |
+| pi | `pi` executable or `PI_CODING_AGENT=true` | session JSONL |
+| Claude Code | `claude` executable or `CLAUDE_CODE_ENTRYPOINT=cli` | session JSONL in `~/.claude/projects/` |
+| OpenCode | `opencode` executable | sidecars from orbler's OpenCode plugin |
+| omp | `omp` in the command line | state files from orbler's omp hook |
 
-Reading another process's environment needs Linux `/proc`; on macOS
-detection falls back to the executable name.
-
-**OpenCode:** `bin/install` copies `hooks/opencode-*.js` into
-`~/.config/opencode/plugins/orbler/`. The TUI part writes one sidecar per
-process under `~/.orbler/opencode/state/`; a server part covers local
-`run`/`mini`. A dead writer pid means no orb, so a crashed session can't
-leave a stuck orb. `ORBLER_STATE_DIR` relocates the sidecars.
-
-**omp:** `bin/install` copies `hooks/omp-state.ts` into
-`~/.omp/agent/hooks/pre/`; it writes one state file per session under
-`~/.omp/agent/state/`. Subagent sessions are linked to their parent, so an
-idle parent with running subagents shows as `background`. Restart running omp
-sessions after installing or updating the hook. `OMP_AGENT_DIR` overrides the
-location.
-
-Design notes are in [`docs/design/`](docs/design/).
-
-## Requirements
-
-- tmux 3.4+
-- bash 4+ (macOS ships bash 3.2; use a newer one, e.g. from Homebrew)
-- recommended: `jq` (better session parsing; grep fallback) and `fzf` (HUD
-  popup; otherwise a tmux menu)
-- `python3` for the grid view
-- Linux or macOS
+Reading another process's environment needs Linux `/proc`; on macOS detection
+falls back to the executable name.
 
 ## How it works
 
-A watcher (`scripts/pi_watcher.sh`, one per tmux server) polls the panes every
-`@pi_state_interval` seconds, stores each pane's state as pane options,
-updates `@pi_orbs` and window tints, and sends notifications. Pane-change
-hooks refresh the focused pane immediately and restart the watcher if it
-died. Runtime files live next to the tmux socket, so tmux servers don't
-interfere.
+A watcher (`scripts/pi_watcher.sh`, one per tmux server) polls panes every
+`@pi_state_interval` seconds, stores each pane's state as pane options, updates
+`@pi_orbs` and window tints, and sends notifications. Pane-change hooks refresh
+the focused pane immediately and restart the watcher if it died. Runtime files
+live next to the tmux socket, so tmux servers don't interfere.
 
 ## Development
 
 ```
-orbler.tmux           entry point: defaults, hooks, keys, starts the watcher
-scripts/lib.sh        shared defaults, state rules and helpers
-scripts/              watcher, HUD, grid (pi_grid.py), per-pane detection
-agents/*.sh           one module per agent (template.sh to start a new one)
-hooks/                omp hook and OpenCode plugin (+ their pure reducers)
-bin/                  install / uninstall
-docs/design/          design notes
+./lint.sh                      # bash -n, shellcheck, gofmt/go vet, tsc --strict, node --check, python syntax
+tests/test_agent_modules.sh    # modules + omp/opencode reducers + grid trimming
+(cd sidebar && go test ./...)  # sidebar model/parsing tests
 ```
 
-To add an agent, copy `agents/template.sh`, implement `detect`,
-`get_session`, `get_state`, `get_name` (optionally `get_detail`) using
-`scripts/lib.sh`, then try `scripts/detect_agents.sh <pane_id>`.
-`scripts/pi_hud.sh` prints what the HUD sees.
+The interactive sidebar is a small Bubble Tea app in `sidebar/`. It's
+optional: `make -C sidebar build` produces `sidebar/bin/orbler-sidebar`, and
+`prefix + S` falls back to the bash renderer (`scripts/pi_sidebar.sh`) until
+it exists.
 
-```bash
-./lint.sh                     # shellcheck, tsc --strict, node --check, python syntax
-tests/test_agent_modules.sh   # modules, reducers, grid trimming
-```
+To add an agent, copy `agents/template.sh`, implement `detect`, `get_session`,
+`get_state`, `get_name` (optionally `get_detail`) using `scripts/lib.sh`, then
+try `scripts/detect_agents.sh <pane_id>`.
 
-See [CHANGELOG.md](CHANGELOG.md) for releases.
+## License
 
-[Unlicense](UNLICENSE) (public domain) — do what you want.
+[Unlicense](UNLICENSE) — public domain.

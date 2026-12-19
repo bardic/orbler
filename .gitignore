@@ -23,6 +23,9 @@ node_modules/
 *.tsbuildinfo
 dist/
 
+# Go (sidebar/)
+sidebar/bin/
+
 # Runtime artifacts (normally written outside the repo, guard against strays)
 *.log
 *.pid

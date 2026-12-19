@@ -6,8 +6,8 @@
 # Modules are sourced by scripts/detect_agents.sh with scripts/lib.sh
 # already loaded, so its helpers are available: pid_argv0_is,
 # pid_env_var, pid_cwd, pid_cmdline, pid_ppid, newest_jsonl,
-# session_state, format_subagent_count, has_cmd, and the constants
-# SESSION_TAIL_LINES / SUBAGENT_STALE_SEC.
+# session_state, format_subagent_count, sidecar_field, has_cmd, and the
+# constants SESSION_TAIL_LINES / SUBAGENT_STALE_SEC.
 # Keep modules bash-3.2-safe (no associative arrays), and prefix private
 # helpers with _<name>_: every module is sourced into the same shell.
 #
@@ -48,8 +48,16 @@ get_name() {
 }
 
 # OPTIONAL: extra text for the HUD row, e.g. "+2 subagents". Only called
-# by the HUD (ORBLER_DETAIL=1), never on the watcher's polls.
+# when the caller asks for detail (ORBLER_DETAIL=1: the HUD and the
+# watcher).
 # Args: $1 = session, $2 = pane id
 # get_detail() {
 #   format_subagent_count 0
+# }
+
+# OPTIONAL: one line per running subagent, for the sidebar. Only called
+# with ORBLER_DETAIL=1. Each record must stay free of ':' and \x1e.
+# Args: $1 = session, $2 = pane id
+# get_subagents() {
+#   :
 # }

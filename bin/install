@@ -8,7 +8,8 @@
 # bin/uninstall.
 #
 #   omp       hooks/pre/omp-state.ts      state in <omp agent dir>/state
-#   opencode  plugins/orbler-state.js     state in ~/.orbler/opencode/state
+#   opencode  plugins/orbler/{index.js,tui.js,opencode-state.js}
+#             state in ~/.orbler/opencode/state
 #
 # TPM has no install phase (it clones the plugin and runs *.tmux files), so
 # orbler.tmux runs this once, on the first load (no ~/.orbler/installed
@@ -84,7 +85,7 @@ fi
 # ── OpenCode state plugin (probe-and-gate) ──────────────────────
 # Plugin DIR under the global plugins dir: OpenCode discovers index.js as the
 # server part and tui.js as the TUI part ("server and TUI entrypoints kept
-# together"). The shared implementation is state.js. The plugin only writes
+# together"). The shared implementation is opencode-state.js. The plugin only writes
 # sidecars under orbler's own state dir.
 opencode_config_dir="${XDG_CONFIG_HOME:-$HOME/.config}/opencode"
 if command -v opencode >/dev/null 2>&1; then

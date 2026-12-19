@@ -3,7 +3,8 @@
 # pi_watcher.sh — background daemon (one per tmux server) that polls agent
 # panes and, on every cycle:
 #   - stores each pane's state as pane options (@pi_state, @pi_state_symbol)
-#   - updates the status-bar orbs (@pi_orbs)
+#     plus agent/detail (@pi_agent, @pi_detail)
+#   - updates the status-bar orbs (@pi_orbs) and agent summary (@pi_agents)
 #   - tints window tabs (@pi_window_bg — see update_window_colors)
 #   - notifies when an agent finishes
 #
@@ -67,8 +68,11 @@ trap 'exit 0' INT TERM
 
 INTERVAL=$(int_or "$(tmux_get @pi_state_interval "$ORBLER_DEFAULT_INTERVAL")" "$ORBLER_DEFAULT_INTERVAL")
 
-declare -A PANE_STATE=()     # pane_id → state, agent panes only
-declare -A LAST_NOTIFIED=()  # pane_id → epoch seconds
+declare -A PANE_STATE=()      # pane_id → state, agent panes only
+declare -A PANE_AGENT=()      # pane_id → agent name
+declare -A PANE_DETAIL=()     # pane_id → HUD detail ("" when not computed)
+declare -A PANE_SUBAGENTS=()  # pane_id → \x1e-joined running subagent records
+declare -A LAST_NOTIFIED=()   # pane_id → epoch seconds
 declare -A STATE_SYMBOL=()   # state → @pi_state_symbol_<state>
 declare -A WINDOW_BG=()      # state → @pi_window_bg_<state>
 declare -A UNSEEN=()         # pane_id → 1, this cycle's snapshot
@@ -77,7 +81,12 @@ ORBS_MAX="$ORBLER_DEFAULT_ORBS_MAX"
 NOTIFY_ENABLED="$ORBLER_DEFAULT_NOTIFY"
 NOTIFY_CMD="$ORBLER_DEFAULT_NOTIFY_CMD"
 LAST_ORBS=$SENTINEL
+LAST_AGENTS=$SENTINEL
 LAST_STATES=$SENTINEL
+# 0 until the first poll wrote every agent pane's meta: pane options survive a
+# watcher restart, so the first cycle must refresh (and clear stale) them even
+# when the new value equals the empty in-memory default.
+PANE_META_INIT=0
 
 # Re-read user settings every cycle (one tmux call) so changes apply live.
 # notify_cmd is last: read gives it the rest of the line.
@@ -174,17 +183,37 @@ on_finished() {
 # Status-bar orbs: one symbol per agent pane, most urgent first, at most
 # ORBS_MAX, then "+" if there are more.
 update_orbs() {
-  local lines="" pane state orbs
-  for pane in "${!PANE_STATE[@]}"; do
+  local pane state orbs
+  orbs=$(for pane in "${!PANE_STATE[@]}"; do
     state="${PANE_STATE[$pane]}"
-    lines+="$(urgency_score "$state")"$'\t'"$(get_symbol "$state")"$'\n'
-  done
-  orbs=$(printf '%s' "$lines" | sort -s -t$'\t' -k1,1nr | head -n "$ORBS_MAX" | cut -f2 | tr -d '\n')
+    printf '%s\t%s\n' "$(urgency_score "$state")" "$(get_symbol "$state")"
+  done | sort -s -t$'\t' -k1,1nr | head -n "$ORBS_MAX" | cut -f2 | tr -d '\n')
   [ "${#PANE_STATE[@]}" -gt "$ORBS_MAX" ] && orbs+="+"
 
   [ "$orbs" = "$LAST_ORBS" ] && return 0
   tmux set-option -gq @pi_orbs "$orbs" 2>/dev/null || true
   LAST_ORBS="$orbs"
+}
+
+# Status-line summary: symbol, agent and detail per agent, most urgent
+# first, at most ORBS_MAX then "+N". @pi_agents is the textual sibling of
+# @pi_orbs, for a second status line or status-left/right.
+update_agents() {
+  local pane state summary count
+  summary=$(for pane in "${!PANE_STATE[@]}"; do
+    state="${PANE_STATE[$pane]}"
+    printf '%s\t%s\t%s\t%s\n' \
+      "$(urgency_score "$state")" "$(get_symbol "$state")" \
+      "${PANE_AGENT[$pane]:-}" "${PANE_DETAIL[$pane]:-}"
+  done | sort -s -t$'\t' -k1,1nr | head -n "$ORBS_MAX" \
+    | awk -F'\t' '{ printf "%s%s %s", sep, $2, $3; if ($4 != "") printf " %s", $4; sep = " · " }')
+
+  count=${#PANE_STATE[@]}
+  [ "$count" -gt "$ORBS_MAX" ] && summary+=" · +$((count - ORBS_MAX))"
+
+  [ "$summary" = "$LAST_AGENTS" ] && return 0
+  tmux set-option -gq @pi_agents "$summary" 2>/dev/null || true
+  LAST_AGENTS="$summary"
 }
 
 # Tint each window's tab by its most urgent pane, so a window whose agent
@@ -202,7 +231,7 @@ update_orbs() {
 update_window_colors() {
   local -A best_score=() best_state=() current_bg=()
   local pane wid unseen cur state score
-  while read -r pane wid unseen cur; do
+  while read -r pane wid unseen cur _; do
     [ -z "$wid" ] && continue
     [ "$cur" = "$NO_WINDOW_BG" ] && cur=""
     current_bg[$wid]="$cur"
@@ -237,28 +266,76 @@ update_window_colors() {
 
 # One poll of the panes in $1 (snapshot lines), $2 = full | incremental.
 # Full scans every pane; incremental only panes already known to run an agent.
+# All pane states are resolved in ONE pi_states.sh process (instead of one
+# pi_state.sh process per pane); pane_pids come from the batched snapshot.
+# pi_states.sh only emits panes that run an agent, so checked panes absent
+# from its output transitioned to "none".
 poll() {
   local snapshot="$1" mode="$2"
-  local -A next=()
-  local pane _wid unseen _bg state prev
+  local -A next=() next_agent=() next_detail=() next_sub=() states=() agents=() details=() subs=()
+  local pane _wid unseen _bg pane_pid state prev agent detail subagents
+  local -a check_panes=() check_pids=()
   UNSEEN=()
-  while read -r pane _wid unseen _bg; do
+  while read -r pane _wid unseen _bg pane_pid; do
     [ -z "$pane" ] && continue
     [ "$unseen" = "1" ] && UNSEEN[$pane]=1
     [ "$mode" = "full" ] || [ -n "${PANE_STATE[$pane]:-}" ] || continue
+    check_panes+=("$pane")
+    check_pids+=("$pane:$pane_pid")
+  done <<< "$snapshot"
 
-    state=$("$CURRENT_DIR/pi_state.sh" "$pane" 2>/dev/null || echo none)
+  [ "${#check_panes[@]}" -eq 0 ] && return 0
+
+  local pair
+  for pair in "${check_pids[@]}"; do
+    ORBLER_PANE_PIDS="${ORBLER_PANE_PIDS:+$ORBLER_PANE_PIDS }$pair"
+  done
+
+  while IFS=: read -r pane agent state detail subagents; do
+    [ -z "$pane" ] && continue
+    states[$pane]="$state"
+    agents[$pane]="$agent"
+    details[$pane]="$detail"
+    subs[$pane]="$subagents"
+  done < <(ORBLER_DETAIL=1 "$CURRENT_DIR/pi_states.sh" "${check_panes[@]}" 2>/dev/null || true)
+
+  local pane
+  for pane in "${check_panes[@]}"; do
+    state="${states[$pane]:-none}"
+    agent="${agents[$pane]:-}"
+    detail="${details[$pane]:-}"
+    subagents="${subs[$pane]:-}"
     prev="${PANE_STATE[$pane]:-none}"
     if [ "$state" != "$prev" ]; then
       set_pane_state "$pane" "$state" "${STATE_SYMBOL[$state]:-}"
       is_busy "$prev" && is_finished "$state" && on_finished "$pane" "$state"
     fi
-    [ "$state" != "none" ] && next[$pane]="$state"
-  done <<< "$snapshot"
+    if [ "$PANE_META_INIT" -eq 0 ] \
+      || [ "$agent" != "${PANE_AGENT[$pane]:-}" ] \
+      || [ "$detail" != "${PANE_DETAIL[$pane]:-}" ] \
+      || [ "$subagents" != "${PANE_SUBAGENTS[$pane]:-}" ]; then
+      set_pane_meta "$pane" "$agent" "$detail" "$subagents"
+    fi
+    if [ "$state" != "none" ]; then
+      next[$pane]="$state"
+      next_agent[$pane]="$agent"
+      next_detail[$pane]="$detail"
+      next_sub[$pane]="$subagents"
+    fi
+  done
 
   # Build the new set first (a pane can die mid-cycle), then swap it in.
   PANE_STATE=()
-  for pane in "${!next[@]}"; do PANE_STATE[$pane]="${next[$pane]}"; done
+  PANE_AGENT=()
+  PANE_DETAIL=()
+  PANE_SUBAGENTS=()
+  for pane in "${!next[@]}"; do
+    PANE_STATE[$pane]="${next[$pane]}"
+    PANE_AGENT[$pane]="${next_agent[$pane]}"
+    PANE_DETAIL[$pane]="${next_detail[$pane]}"
+    PANE_SUBAGENTS[$pane]="${next_sub[$pane]}"
+  done
+  PANE_META_INIT=1
 }
 
 # Rewrite the grid's state file only when its content changed. Sorted so an
@@ -283,7 +360,7 @@ main() {
     # Another watcher took over (or our pid file was removed)
     [ "$(cat "$PID_FILE" 2>/dev/null)" = "$$" ] || exit 0
 
-    if ! snapshot=$(tmux list-panes -a -F "#{pane_id} #{window_id} #{?@pi_unseen,1,0} #{?@pi_window_bg,#{@pi_window_bg},$NO_WINDOW_BG}" 2>/dev/null); then
+    if ! snapshot=$(tmux list-panes -a -F "#{pane_id} #{window_id} #{?@pi_unseen,1,0} #{?@pi_window_bg,#{@pi_window_bg},$NO_WINDOW_BG} #{pane_pid}" 2>/dev/null); then
       gone=$((gone + 1))
       [ "$gone" -ge "$SERVER_GONE_LIMIT" ] && exit 0
       sleep "$INTERVAL"
@@ -299,6 +376,7 @@ main() {
     poll "$snapshot" "$mode"
     write_states_file
     update_orbs
+    update_agents
     update_window_colors "$snapshot"
 
     cycle=$((cycle + 1))

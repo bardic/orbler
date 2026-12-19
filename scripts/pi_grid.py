@@ -706,7 +706,7 @@ def render(panes, info, states, symbols, theme, w, h):
         if state not in colours:
             state = "none"
         key = str(n) if n <= MAX_JUMP else ""
-        title = "  ".join(filter(None, [key, symbols.get(state, ""), state, target, cmd, cwd]))
+        title = "  ".join(filter(None, [key, symbols.get(state, ""), state, target]))
         inner_w, inner_h = max(cw - BORDER, 1), max(ch - BORDER, 0)
         body = cell_body(caps.get(p, []), pane_w, inner_w, inner_h)
         for i, line in enumerate(box(title, colours[state], body, cw, ch)):

@@ -3,9 +3,12 @@
 # detect_agents.sh — detect coding agents in a process tree
 #
 # Usage: detect_agents.sh [--first] <pane_id>
-# Output: agent_type:session_file:state[:detail] (one line per agent found;
-#   --first stops after the first, for callers that only need one)
-#   detail is only produced with ORBLER_DETAIL=1 (see get_detail in modules)
+# Output: agent_type:session_file:state[:detail:subagents]
+#   (one line per agent found; --first stops after the first, for callers
+#   that only need one)
+#   detail and subagents are only produced with ORBLER_DETAIL=1 (see
+#   get_detail / get_subagents in modules). subagents is one record per
+#   running subagent, joined with \x1e.
 #
 
 set -euo pipefail
@@ -33,8 +36,10 @@ fi
 # bash (not a fork per descendant: this runs for every pane on every
 # watcher poll and focus change).
 get_pane_pids() {
-  local pane_pid
-  pane_pid=$(tmux display-message -p -t "$PANE_ID" '#{pane_pid}' 2>/dev/null)
+  local pane_pid="${ORBLER_PANE_PID:-}"
+  if [ -z "$pane_pid" ]; then
+    pane_pid=$(pane_pid_of "$PANE_ID" 2>/dev/null)
+  fi
   if [ -z "$pane_pid" ] || [ "$pane_pid" -le 0 ] 2>/dev/null; then
     return
   fi
@@ -63,10 +68,24 @@ get_pane_pids() {
 }
 
 # The module contract (agents/template.sh)
-MODULE_FUNCS="detect get_session get_state get_name get_detail"
+MODULE_FUNCS="detect get_session get_state get_name get_detail get_subagents"
+
+# One field for the caller: drop empty records, strip the separators the
+# output format itself uses, and join the rest with \x1e.
+_records() {
+  local line out="" sep=""
+  while IFS= read -r line; do
+    line="${line//:/ }"
+    line="${line//$'\036'/ }"
+    [ -n "${line//[[:space:]]/}" ] || continue
+    out+="$sep$line"
+    sep=$'\036'
+  done
+  printf '%s' "$out"
+}
 
 main() {
-  local pids module agent_name session state detail
+  local pids module agent_name session state detail subagents
   pids=$(get_pane_pids)
   [ -z "$pids" ] && return
 
@@ -85,19 +104,30 @@ main() {
     session=$(get_session "$pids" 2>/dev/null || true)
     state="none"
     detail=""
+    subagents=""
     if [ -n "$session" ]; then
       # The pane id lets a module read the rendered screen (e.g. Claude
       # Code's "N shells still running" footer)
       state=$(get_state "$session" "$PANE_ID" 2>/dev/null || echo "none")
-      # Optional detail (e.g. "+2 subagents"), only when the caller asks
-      # (ORBLER_DETAIL=1, the HUD): the watcher doesn't need it
-      if [ "${ORBLER_DETAIL:-0}" = "1" ] && type get_detail >/dev/null 2>&1; then
-        detail=$(get_detail "$session" "$PANE_ID" 2>/dev/null || true)
-        detail="${detail//:/ }"
+      # Optional detail and subagent records (the HUD, status summary and
+      # sidebar's extra signal), only when the caller asks for them
+      if [ "${ORBLER_DETAIL:-0}" = "1" ]; then
+        if type get_detail >/dev/null 2>&1; then
+          detail=$(get_detail "$session" "$PANE_ID" 2>/dev/null || true)
+          detail="${detail//:/ }"
+        fi
+        if type get_subagents >/dev/null 2>&1; then
+          subagents=$(get_subagents "$session" "$PANE_ID" 2>/dev/null | _records || true)
+        fi
       fi
     fi
 
-    echo "${agent_name}:${session}:${state}${detail:+:$detail}"
+    if [ "${ORBLER_DETAIL:-0}" = "1" ]; then
+      # Fixed field count so an empty detail can't shift subagents into it.
+      echo "${agent_name}:${session}:${state}:${detail}:${subagents}"
+    else
+      echo "${agent_name}:${session}:${state}"
+    fi
     [ "$FIRST_ONLY" = "1" ] && break
   done
 }

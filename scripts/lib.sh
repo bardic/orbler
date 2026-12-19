@@ -26,6 +26,11 @@ ORBLER_DEFAULT_HUD_KEY=a
 ORBLER_DEFAULT_GRID_KEY=A
 ORBLER_DEFAULT_HUD_MODE=popup      # popup (fzf) | menu
 ORBLER_DEFAULT_HUD_HEIGHT=auto     # rows, or auto = fit rows up to 1/3 of the screen
+ORBLER_DEFAULT_SIDEBAR_KEY=S       # @pi_sidebar_key
+ORBLER_DEFAULT_SIDEBAR_WIDTH=24    # @pi_sidebar_width: columns
+ORBLER_DEFAULT_SIDEBAR_INTERVAL=2  # @pi_sidebar_interval: seconds between checks
+ORBLER_DEFAULT_SIDEBAR_MODE=window # @pi_sidebar_mode: window | all
+ORBLER_DEFAULT_FRAME_KEY=F         # @pi_frame_key: one global sidebar via a nested frame
 ORBLER_DEFAULT_WINDOW_BG_MODE=unseen
 ORBLER_DEFAULT_WINDOW_BG_ERROR="#fb4934"
 ORBLER_DEFAULT_WINDOW_BG_IDLE="#fabd2f"
@@ -78,6 +83,18 @@ set_pane_state() {
     tmux set-option -pq -t "$pane_id" @pi_state "$state" \; \
          set-option -pq -t "$pane_id" @pi_state_symbol "$symbol" 2>/dev/null || true
   fi
+}
+
+# Store a pane's agent name, HUD detail and running subagents as @pi_agent /
+# @pi_detail / @pi_subagents (one tmux call). Empty values are written as
+# empty options: the pane's @pi_state is what marks it as an agent pane, so
+# nothing reads them afterwards. @pi_subagents is \x1e-separated records.
+# Written by the watcher; read by the sidebar.
+set_pane_meta() {
+  local pane_id="$1" agent="${2:-}" detail="${3:-}" subagents="${4:-}"
+  tmux set-option -pq -t "$pane_id" @pi_agent "$agent" \; \
+       set-option -pq -t "$pane_id" @pi_detail "$detail" \; \
+       set-option -pq -t "$pane_id" @pi_subagents "$subagents" 2>/dev/null || true
 }
 
 # ── Agent states ─────────────────────────────────────────────────────────────
@@ -248,6 +265,95 @@ pid_ppid() {
   else
     ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' '
   fi
+}
+
+# ── Pane ↔ pid (batch-friendly) ──────────────────────────────────────────────
+
+# "pane_id pid" lines for every live pane — ONE tmux call. Callers can build
+# a lookup table and pass individual pids to detect_agents.sh via ORBLER_PANE_PID,
+# saving one `tmux display-message -p -t <pane> #{pane_pid}` per pane.
+pane_pids() {
+  tmux list-panes -a -F '#{pane_id} #{pane_pid}' 2>/dev/null
+}
+
+# The tmux-reported pid of a single pane.
+#
+# Usage: pane_pid_of <pane_id>
+pane_pid_of() {
+  local pane_id="$1"
+  tmux display-message -p -t "$pane_id" '#{pane_pid}' 2>/dev/null
+}
+
+# ── Sidecar files (agent modules) ────────────────────────────────────────────
+
+# Read one field from a JSON sidecar (jq, else grep fallback). Output is
+# single-line and empty when the field is absent. Uses has($f), not `// empty`:
+# jq's `//` treats `false` as empty, which would misread an "active": false
+# sidecar as active. Shared by agents/omp.sh and agents/opencode.sh.
+#
+# Usage: sidecar_field <file> <field>
+sidecar_field() {
+  local file="$1" field="$2" value=""
+  if has_cmd jq; then
+    value=$(jq -r --arg f "$field" 'if has($f) then .[$f] else empty end' "$file" 2>/dev/null || true)
+  else
+    value=$(grep -o "\"$field\"[[:space:]]*:[[:space:]]*[^,}]*" "$file" 2>/dev/null | head -n1 | sed -E 's/^.*:[[:space:]]*"?([^",}]*).*/\1/')
+  fi
+  printf '%s' "$value"
+}
+
+# Pick the best sidecar among candidates: active preferred, then newest.
+# Echoes the winning "file active ts" line. Used by agents/omp.sh and
+# agents/opencode.sh get_session so both pick the same way.
+#
+# Usage: read -r best best_active best_ts < <(sidecar_pick "$best" "$best_active" "$best_ts" "$f" "$factive" "$fts")
+sidecar_pick() {
+  local cf="$1" ca="$2" ct="$3" ff="$4" fa="$5" ft="$6"
+  if [ -z "$cf" ]; then
+    printf '%s %s %s\n' "$ff" "$fa" "$ft"
+    return 0
+  fi
+  # An active candidate beats an inactive incumbent.
+  if [ "$fa" = "true" ] && [ "$ca" != "true" ]; then
+    printf '%s %s %s\n' "$ff" "$fa" "$ft"
+    return 0
+  fi
+  # Same activeness: the newer timestamp wins.
+  if [ "$fa" = "$ca" ] && [ "$ft" -gt "$ct" ] 2>/dev/null; then
+    printf '%s %s %s\n' "$ff" "$fa" "$ft"
+    return 0
+  fi
+  printf '%s %s %s\n' "$cf" "$ca" "$ct"
+}
+
+# Echoes "none" and returns 0 if the sidecar writer pid is missing or dead;
+# returns 1 when the pid is alive. The crash / ghost-orb guard shared by
+# agents/omp.sh and agents/opencode.sh.
+#
+# Usage: if sidecar_writer_dead "$pid"; then return 0; fi   # "none" echoed
+sidecar_writer_dead() {
+  local pid="$1"
+  [ -n "$pid" ] && [ "$pid" -gt 0 ] 2>/dev/null || { echo none; return 0; }
+  kill -0 "$pid" 2>/dev/null || { echo none; return 0; }
+  return 1
+}
+
+# TTL fallback for sidecars whose writer's cmdline is unreadable (blind env).
+# Echoes "none" and returns 0 when a non-idle sidecar's timestamp is stale;
+# returns 1 otherwise so the caller echoes the real state. An idle session
+# legitimately stops writing and is never expired here.
+#
+# Usage: if sidecar_ttl "$state" "$ts" "@opt" "$default"; then return 0; fi
+sidecar_ttl() {
+  local state="$1" ts="$2" stale_opt="$3" default_stale="$4" stale now
+  [ "$state" = "idle" ] && return 1
+  [ -n "$ts" ] || return 1
+  [ "$ts" -eq "$ts" ] 2>/dev/null || return 1
+  stale=$(tmux_get "$stale_opt" "$default_stale")
+  now=$(date +%s)
+  [ $((now - ts)) -gt "$stale" ] 2>/dev/null || return 1
+  echo none
+  return 0
 }
 
 # ── Runtime dir / watcher ────────────────────────────────────────────────────

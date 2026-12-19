@@ -82,9 +82,32 @@ get_state() {
 }
 
 # Optional module hook: short extra text for the HUD row (only called when
-# ORBLER_DETAIL=1, i.e. by the HUD — not on every watcher poll).
+# the caller asks for detail, ORBLER_DETAIL=1: the HUD and the watcher).
 get_detail() {
   format_subagent_count "$(_claude_running_subagents "$1")"
+}
+
+# Optional module hook: one line per running subagent (the sidebar lists
+# them). The meta file names it when Claude Code records a description
+# there; otherwise its id is all there is.
+get_subagents() {
+  local transcript label
+  while IFS= read -r transcript; do
+    label=$(_claude_subagent_label "${transcript%.jsonl}.meta.json")
+    [ -n "$label" ] || label="${transcript##*/agent-}"
+    printf '%s\n' "${label%.jsonl}"
+  done < <(_claude_running_subagent_files "$1")
+}
+
+# A subagent's label from its meta JSON: "description", else "agentType".
+_claude_subagent_label() {
+  local meta="$1" key label=""
+  for key in description agentType; do
+    label=$(grep -o "\"$key\"[[:space:]]*:[[:space:]]*\"[^\"]*\"" "$meta" 2>/dev/null \
+      | head -n1 | sed 's/.*"\([^"]*\)"$/\1/')
+    [ -n "$label" ] && break
+  done
+  printf '%s' "$label"
 }
 
 # Number of running subagents for a session.
@@ -97,19 +120,21 @@ get_detail() {
 # subagent from a crashed or killed session from counting as running
 # forever: a live one appends to its transcript on every turn.
 _claude_running_subagents() {
-  local session_file="$1"
-  local dir="${session_file%.jsonl}/subagents"
-  local count=0 transcript meta
-  if [ -d "$dir" ]; then
-    while IFS= read -r transcript; do
-      [ -z "$transcript" ] && continue
-      meta="${transcript%.jsonl}.meta.json"
-      [ -f "$meta" ] || continue
-      grep -q '"finished"[[:space:]]*:[[:space:]]*true' "$meta" 2>/dev/null && continue
-      count=$((count + 1))
-    done < <(find "$dir" -maxdepth 1 -name 'agent-*.jsonl' -mmin "-$((SUBAGENT_STALE_SEC / 60))" 2>/dev/null)
-  fi
-  echo "$count"
+  _claude_running_subagent_files "$1" | grep -c . || true
+}
+
+# Running subagent transcripts of a session, one path per line.
+_claude_running_subagent_files() {
+  local dir="${1%.jsonl}/subagents"
+  local transcript meta
+  [ -d "$dir" ] || return 0
+  while IFS= read -r transcript; do
+    [ -z "$transcript" ] && continue
+    meta="${transcript%.jsonl}.meta.json"
+    [ -f "$meta" ] || continue
+    grep -q '"finished"[[:space:]]*:[[:space:]]*true' "$meta" 2>/dev/null && continue
+    printf '%s\n' "$transcript"
+  done < <(find "$dir" -maxdepth 1 -name 'agent-*.jsonl' -mmin "-$((SUBAGENT_STALE_SEC / 60))" 2>/dev/null)
 }
 
 # Claude Code's footer (status lines below the prompt) — where the

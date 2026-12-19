@@ -350,6 +350,8 @@ test_omp_subagents() {
     "$d/omp-root.json" "$(_omp_resolve_sidecar "$ALIVE_OMP_PID" "$d")"
   check_eq "omp:counts running subagents of this session only" \
     2 "$(_omp_running_subagents "$d/omp-root.json")"
+  check_eq "omp:labels the running subagents" \
+    "$(printf 'thinking sub-thin\nworking sub-run')" "$(get_subagents "$d/omp-root.json" | sort)"
   check_eq "omp:idle root with running subagents → background" \
     background "$(get_state "$d/omp-root.json")"
   rm -f "$d/omp-sub-run.json" "$d/omp-sub-think.json"
@@ -371,13 +373,14 @@ test_claude_subagents() {
 
   check_eq "claude: idle with no subagents" idle "$(claude_fn get_state "$sess")"
 
-  echo '{}' > "$sub/agent-a1.jsonl"; echo '{"requestShape":"background"}' > "$sub/agent-a1.meta.json"
+  echo '{}' > "$sub/agent-a1.jsonl"; echo '{"description":"find the parser"}' > "$sub/agent-a1.meta.json"
   echo '{}' > "$sub/agent-a2.jsonl"; echo '{"finished":true}' > "$sub/agent-a2.meta.json"
   echo '{}' > "$sub/agent-a3.jsonl"; echo '{}' > "$sub/agent-a3.meta.json"
   touch -d '-2 hours' "$sub/agent-a3.jsonl" 2>/dev/null || touch -t "$(date -v-2H +%Y%m%d%H%M 2>/dev/null)" "$sub/agent-a3.jsonl"
 
   check_eq "claude: running subagent → background" background "$(claude_fn get_state "$sess")"
   check_eq "claude: counts only running, non-stale subagents" "+1 subagent" "$(claude_fn get_detail "$sess")"
+  check_eq "claude: labels the running subagent" "find the parser" "$(claude_fn get_subagents "$sess")"
 }
 
 # ── OpenCode tests ──────────────────────────────────────────────

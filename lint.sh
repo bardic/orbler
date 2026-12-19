@@ -48,6 +48,15 @@ else
   skip "shellcheck" "not installed"
 fi
 
+# ── Go (sidebar) ────────────────────────────────────────────────────────────
+echo "go"
+if command -v go >/dev/null 2>&1; then
+  check "gofmt sidebar" bash -c 'test -z "$(cd "$1" && gofmt -l .)"' _ "$PROJECT_DIR/sidebar"
+  check "go vet sidebar" bash -c 'cd "$1" && go vet ./...' _ "$PROJECT_DIR/sidebar"
+else
+  skip "go" "not installed"
+fi
+
 # ── TypeScript ───────────────────────────────────────────────────────────────
 TS_FILES=(tests/types/node-shim.d.ts hooks/omp-state.ts tests/test_omp_state_machine.ts)
 

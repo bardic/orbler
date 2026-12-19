@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Sidebar polish: full-height layout with the help line pinned to the
+  bottom, a real cursor and editing keys (arrows, ctrl+u/ctrl+w, paste) in
+  the live filter, selection that follows its agent across refreshes and
+  marks its window tab (`@pi_sidebar_sel`, for `window-status-format`),
+  mouse wheel/click, paging keys, an immediate refresh when the terminal
+  regains focus, and the last good list kept when a tmux read fails. When the
+  sidebar loses focus it drops the tab marker and follows the active tab.
+  Blocks drop the pane target, and long paths keep their tail. Running
+  subagents get one line each (`@pi_subagents`, reported by the Claude Code
+  and omp modules).
 - OpenCode state now comes from an orbler OpenCode plugin
   (`hooks/opencode-*.js`) instead of the obsolete JSONL session guess:
   pane-accurate sidecars from the TUI, plus local `run`/`mini` through the

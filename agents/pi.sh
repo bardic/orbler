@@ -137,12 +137,12 @@ _pi_state_grep() {
       echo "working"
     elif echo "$last_message" | grep -q '"stopReason":"stop"'; then
       echo "idle"
-    elif echo "$last_message" | grep -q '"stopReason":"error\|"stopReason":"aborted"'; then
+    elif echo "$last_message" | grep -qE '"stopReason":"(error|aborted)"'; then
       echo "error"
     else
       echo "thinking"
     fi
-  elif echo "$last_message" | grep -q '"role":"toolResult\|"role":"bashExecution"'; then
+  elif echo "$last_message" | grep -qE '"role":"(toolResult|bashExecution)"'; then
     echo "thinking"
   else
     echo "idle"

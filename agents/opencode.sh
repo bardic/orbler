@@ -48,42 +48,24 @@ detect() {
   return 1
 }
 
-# Read one field from a sidecar (jq, else grep fallback). Output is
-# single-line. Uses has($f), not `// empty`: jq's `//` treats `false` as
-# empty, which would misread an "active": false sidecar as active.
-_opencode_field() {
-  local file="$1" field="$2" value=""
-  if has_cmd jq; then
-    value=$(jq -r --arg f "$field" 'if has($f) then .[$f] else empty end' "$file" 2>/dev/null || true)
-  else
-    value=$(grep -o "\"$field\"[[:space:]]*:[[:space:]]*[^,}]*" "$file" 2>/dev/null | head -n1 | sed -E 's/^.*:[[:space:]]*"?([^",}]*).*/\1/')
-  fi
-  printf '%s' "$value"
-}
-
 # Get the sidecar for the pane's OpenCode process: files whose .pid is in
 # the pane's process tree, newest first, preferring .active == true (an
 # absent field counts as active).
 get_session() {
-  local pids="$1" state_dir f fpid factive fts
-  local best="" best_active="" best_ts="-1"
+  local pids="$1" state_dir f fpid factive fts best="" best_active="" best_ts=""
   state_dir=$(opencode_state_dir)
   [ -d "$state_dir" ] || return 1
 
   for f in "$state_dir"/opencode-*.json; do
     [ -f "$f" ] || continue
-    fpid=$(_opencode_field "$f" "pid")
+    fpid=$(sidecar_field "$f" "pid")
     [ -n "$fpid" ] || continue
     _pid_in_list "$fpid" "$pids" || continue
-    factive=$(_opencode_field "$f" "active")
+    factive=$(sidecar_field "$f" "active")
     [ -n "$factive" ] || factive="true"
-    fts=$(_opencode_field "$f" "timestamp")
+    fts=$(sidecar_field "$f" "timestamp")
     [ -n "$fts" ] || fts="0"
-    if [ -z "$best" ] \
-      || { [ "$factive" = "true" ] && [ "$best_active" != "true" ]; } \
-      || { [ "$factive" = "$best_active" ] && [ "$fts" -gt "$best_ts" ] 2>/dev/null; }; then
-      best="$f"; best_active="$factive"; best_ts="$fts"
-    fi
+    read -r best best_active best_ts < <(sidecar_pick "$best" "$best_active" "$best_ts" "$f" "$factive" "$fts")
   done
 
   [ -n "$best" ] || return 1
@@ -94,17 +76,16 @@ get_session() {
 # Args: $1 = sidecar path ($2, the pane id, is unused)
 # Output: thinking | working | background | idle | error | none
 get_state() {
-  local session_file="$1"
-  local state pid ts now stale cmdline
+  local session_file="$1" state pid ts cmdline
 
   if [ ! -f "$session_file" ]; then
     echo "none"
     return 0
   fi
 
-  state=$(_opencode_field "$session_file" "state")
-  pid=$(_opencode_field "$session_file" "pid")
-  ts=$(_opencode_field "$session_file" "timestamp")
+  state=$(sidecar_field "$session_file" "state")
+  pid=$(sidecar_field "$session_file" "pid")
+  ts=$(sidecar_field "$session_file" "timestamp")
 
   case "$state" in
     thinking|working|background|idle|error) ;;
@@ -112,10 +93,9 @@ get_state() {
   esac
 
   # Liveness guard: a dead or reused pid means a stale sidecar.
-  if [ -z "$pid" ] || [ "$pid" -le 0 ] 2>/dev/null; then
-    echo "none"; return 0
+  if sidecar_writer_dead "$pid"; then
+    return 0   # "none" echoed
   fi
-  kill -0 "$pid" 2>/dev/null || { echo "none"; return 0; }
 
   cmdline=$(pid_cmdline "$pid" 2>/dev/null || true)
   if [ -n "$cmdline" ]; then
@@ -126,14 +106,27 @@ get_state() {
 
   # cmdline unreadable (blind env): TTL fallback for busy states only —
   # an idle session legitimately stops writing.
-  if [ "$state" != "idle" ] && [ -n "$ts" ] && [ "$ts" -eq "$ts" ] 2>/dev/null; then
-    stale=$(tmux_get "@opencode_stale_after" "$ORBLER_DEFAULT_OPENCODE_STALE_AFTER")
-    now=$(date +%s)
-    if [ $((now - ts)) -gt "$stale" ] 2>/dev/null; then
-      echo "none"; return 0
-    fi
+  if sidecar_ttl "$state" "$ts" "@opencode_stale_after" "$ORBLER_DEFAULT_OPENCODE_STALE_AFTER"; then
+    return 0   # "none" echoed
   fi
   echo "$state"
+}
+
+# Optional module hook: HUD detail text (only with ORBLER_DETAIL=1).
+# Shows how long ago the sidecar was last written, e.g. "45s ago" / "3m ago".
+# OpenCode sidecars carry no subagent/blocked detail in v1, so age is the
+# only extra signal — it tells you whether a "thinking" session is stuck.
+get_detail() {
+  local session_file="$1" ts now age
+  ts=$(sidecar_field "$session_file" "timestamp")
+  [ -n "$ts" ] || return 0
+  now=$(date +%s)
+  age=$((now - ts))
+  if [ "$age" -lt 60 ]; then
+    echo "${age}s ago"
+  else
+    echo "$((age / 60))m ago"
+  fi
 }
 
 # Get display name

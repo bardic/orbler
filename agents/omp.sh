@@ -55,45 +55,22 @@ detect() {
   return 1
 }
 
-# Read one field from a sidecar (jq, else grep fallback — consistent with
-# the pi module). Output is single-line. Uses has($f), not `// empty`:
-# jq's `//` operator treats `false` as empty, which would misread an
-# "active": false sidecar as active.
-_omp_field() {
-  local file="$1" field="$2" value=""
-  if has_cmd jq; then
-    value=$(jq -r --arg f "$field" 'if has($f) then .[$f] else empty end' "$file" 2>/dev/null || true)
-  else
-    value=$(grep -o "\"$field\"[[:space:]]*:[[:space:]]*[^,}]*" "$file" 2>/dev/null | head -n1 | sed -E 's/^.*:[[:space:]]*"?([^",}]*).*/\1/')
-  fi
-  printf '%s' "$value"
-}
-
 # Resolve the sidecar for a root omp pid: files whose .pid matches, newest
 # first, preferring .active == true (absent field counts as active).
 _omp_resolve_sidecar() {
-  local root_pid="$1" state_dir="$2" f fpid factive fts
-  local best="" best_active="" best_ts="-1"
+  local root_pid="$1" state_dir="$2" f fpid factive fts best="" best_active="" best_ts=""
   for f in "$state_dir"/omp-*.json; do
     [ -f "$f" ] || continue
-    fpid=$(_omp_field "$f" "pid")
+    fpid=$(sidecar_field "$f" "pid")
     [ "$fpid" = "$root_pid" ] || continue
     # Subagent (task) sessions share the root pid — never the pane's own
     # session (they're counted by _omp_running_subagents instead)
     _omp_is_subagent_sidecar "$f" && continue
-    factive=$(_omp_field "$f" "active")
+    factive=$(sidecar_field "$f" "active")
     [ -n "$factive" ] || factive="true"
-    fts=$(_omp_field "$f" "timestamp")
+    fts=$(sidecar_field "$f" "timestamp")
     [ -n "$fts" ] || fts="0"
-    if [ -n "$best" ]; then
-      if [ "$factive" = "true" ] && [ "$best_active" != "true" ]; then
-        best="$f"; best_active="$factive"; best_ts="$fts"
-      elif [ "$factive" = "$best_active" ] && [ "$fts" -gt "$best_ts" ] 2>/dev/null; then
-        best="$f"; best_ts="$fts"
-      fi
-    else
-      best="$f"; best_active="$factive"; best_ts="$fts"
-    fi
+    read -r best best_active best_ts < <(sidecar_pick "$best" "$best_active" "$best_ts" "$f" "$factive" "$fts")
   done
   printf '%s' "$best"
 }
@@ -101,7 +78,7 @@ _omp_resolve_sidecar() {
 # Subagent sidecars carry a non-null "parentSessionId" (see hooks/omp-state.ts)
 _omp_is_subagent_sidecar() {
   local v
-  v=$(_omp_field "$1" "parentSessionId")
+  v=$(sidecar_field "$1" "parentSessionId")
   [ -n "$v" ] && [ "$v" != "null" ]
 }
 
@@ -117,8 +94,8 @@ _omp_is_subagent_sidecar() {
 _omp_running_subagents() {
   local sidecar="$1" state_dir sid pid cutoff
   state_dir=$(dirname "$sidecar")
-  sid=$(_omp_field "$sidecar" "sessionId")
-  pid=$(_omp_field "$sidecar" "pid")
+  sid=$(sidecar_field "$sidecar" "sessionId")
+  pid=$(sidecar_field "$sidecar" "pid")
   [ -n "$sid" ] && [ -n "$pid" ] || { echo 0; return 0; }
   cutoff=$(( $(date +%s) - SUBAGENT_STALE_SEC ))
 
@@ -137,16 +114,40 @@ _omp_running_subagents() {
   else
     local n=0 st ts
     for f in "${files[@]}"; do
-      [ "$(_omp_field "$f" "parentSessionId")" = "$sid" ] || continue
-      [ "$(_omp_field "$f" "pid")" = "$pid" ] || continue
-      st=$(_omp_field "$f" "state")
-      ts=$(_omp_field "$f" "timestamp")
+      [ "$(sidecar_field "$f" "parentSessionId")" = "$sid" ] || continue
+      [ "$(sidecar_field "$f" "pid")" = "$pid" ] || continue
+      st=$(sidecar_field "$f" "state")
+      ts=$(sidecar_field "$f" "timestamp")
       case "$st" in thinking|working) ;; *) continue ;; esac
       [ "${ts:-0}" -ge "$cutoff" ] 2>/dev/null || continue
       n=$((n + 1))
     done
     echo "$n"
   fi
+}
+
+# Optional module hook: one line per running subagent (state and a short
+# session id), for the sidebar. Same definition of running as
+# _omp_running_subagents.
+get_subagents() {
+  local sidecar="$1" state_dir sid pid cutoff f st ts sub
+  state_dir=$(dirname "$sidecar")
+  sid=$(sidecar_field "$sidecar" "sessionId")
+  pid=$(sidecar_field "$sidecar" "pid")
+  [ -n "$sid" ] && [ -n "$pid" ] || return 0
+  cutoff=$(( $(date +%s) - SUBAGENT_STALE_SEC ))
+
+  for f in "$state_dir"/omp-*.json; do
+    [ -f "$f" ] && [ "$f" != "$sidecar" ] || continue
+    [ "$(sidecar_field "$f" "parentSessionId")" = "$sid" ] || continue
+    [ "$(sidecar_field "$f" "pid")" = "$pid" ] || continue
+    st=$(sidecar_field "$f" "state")
+    case "$st" in thinking|working) ;; *) continue ;; esac
+    ts=$(sidecar_field "$f" "timestamp")
+    [ "${ts:-0}" -ge "$cutoff" ] 2>/dev/null || continue
+    sub=$(sidecar_field "$f" "sessionId")
+    printf '%s %s\n' "$st" "${sub:0:8}"
+  done
 }
 
 # Optional module hook: HUD detail text (only with ORBLER_DETAIL=1)
@@ -179,16 +180,16 @@ get_session() {
 # Output: thinking | working | idle | background | error | none
 get_state() {
   local session_file="$1"
-  local state pid ts now stale cmdline
+  local state pid ts cmdline
 
   if [ ! -f "$session_file" ]; then
     echo "none"
     return 0
   fi
 
-  state=$(_omp_field "$session_file" "state")
-  pid=$(_omp_field "$session_file" "pid")
-  ts=$(_omp_field "$session_file" "timestamp")
+  state=$(sidecar_field "$session_file" "state")
+  pid=$(sidecar_field "$session_file" "pid")
+  ts=$(sidecar_field "$session_file" "timestamp")
 
   # Unknown/absent state string → none
   case "$state" in
@@ -199,11 +200,8 @@ get_state() {
   # Liveness guard — the crash / ghost-orb protection. The hook writes the
   # writer's pid; if it is gone (kill -9 without session_shutdown) or reused
   # by a non-omp process, the sidecar is stale and the state is none.
-  if [ -z "$pid" ] || [ "$pid" -le 0 ] 2>/dev/null; then
-    echo "none"; return 0
-  fi
-  if ! kill -0 "$pid" 2>/dev/null; then
-    echo "none"; return 0
+  if sidecar_writer_dead "$pid"; then
+    return 0   # "none" echoed
   fi
 
   cmdline=$(pid_cmdline "$pid" 2>/dev/null || true)
@@ -223,12 +221,8 @@ get_state() {
 
   # cmdline unreadable (blind env): TTL fallback — but never expire a live
   # idle session, which legitimately stops writing.
-  if [ "$state" != "idle" ] && [ -n "$ts" ] && [ "$ts" -eq "$ts" ] 2>/dev/null; then
-    stale=$(tmux_get "@omp_stale_after" "$ORBLER_DEFAULT_OMP_STALE_AFTER")
-    now=$(date +%s)
-    if [ $((now - ts)) -gt "$stale" ] 2>/dev/null; then
-      echo "none"; return 0
-    fi
+  if sidecar_ttl "$state" "$ts" "@omp_stale_after" "$ORBLER_DEFAULT_OMP_STALE_AFTER"; then
+    return 0   # "none" echoed
   fi
   echo "$state"
 }

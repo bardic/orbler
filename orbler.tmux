@@ -31,6 +31,11 @@ tmux \
   set -goq @pi_notify_cmd "$ORBLER_DEFAULT_NOTIFY_CMD" \; \
   set -goq @pi_hud_key "$ORBLER_DEFAULT_HUD_KEY" \; \
   set -goq @pi_grid_key "$ORBLER_DEFAULT_GRID_KEY" \; \
+  set -goq @pi_sidebar_key "$ORBLER_DEFAULT_SIDEBAR_KEY" \; \
+  set -goq @pi_sidebar_width "$ORBLER_DEFAULT_SIDEBAR_WIDTH" \; \
+  set -goq @pi_sidebar_interval "$ORBLER_DEFAULT_SIDEBAR_INTERVAL" \; \
+  set -goq @pi_sidebar_mode "$ORBLER_DEFAULT_SIDEBAR_MODE" \; \
+  set -goq @pi_frame_key "$ORBLER_DEFAULT_FRAME_KEY" \; \
   set -goq @pi_hud_mode "$ORBLER_DEFAULT_HUD_MODE" \; \
   set -goq @pi_hud_height "$ORBLER_DEFAULT_HUD_HEIGHT" \; \
   set -goq @pi_orbs_max "$ORBLER_DEFAULT_ORBS_MAX" \; \
@@ -46,8 +51,8 @@ tmux \
 #   the watcher and pi_poll.sh, so #{@pi_state} in a status line resolves to
 #   the active pane of each client's current window.
 
-IFS='|' read -r PI_HUD_KEY PI_GRID_KEY PI_HUD_MODE < <(
-  tmux display-message -p '#{@pi_hud_key}|#{@pi_grid_key}|#{@pi_hud_mode}'
+IFS='|' read -r PI_HUD_KEY PI_GRID_KEY PI_HUD_MODE PI_SIDEBAR_KEY PI_FRAME_KEY < <(
+  tmux display-message -p '#{@pi_hud_key}|#{@pi_grid_key}|#{@pi_hud_mode}|#{@pi_sidebar_key}|#{@pi_frame_key}'
 )
 
 # --- First-load install ---
@@ -80,6 +85,17 @@ tmux bind-key "$PI_HUD_KEY" run-shell "$CURRENT_DIR/scripts/pi_hud_popup.sh $PI_
 
 # prefix + A: open a live grid popup tiling every agent pane at once
 tmux bind-key "$PI_GRID_KEY" run-shell "$CURRENT_DIR/scripts/pi_grid_popup.sh '#{client_name}'"
+
+# prefix + S: toggle a narrow sidebar pane with per-agent details
+tmux bind-key "$PI_SIDEBAR_KEY" run-shell "$CURRENT_DIR/scripts/pi_sidebar_toggle.sh '#{client_name}'"
+
+# prefix + F: one global sidebar — wrap the session in a nested frame
+tmux bind-key "$PI_FRAME_KEY" run-shell "$CURRENT_DIR/scripts/pi_frame.sh toggle '#{client_name}'"
+
+# In @pi_sidebar_mode "all", keep new windows populated with a sidebar while
+# at least one is open (pi_sidebar_toggle.sh sync is a no-op otherwise).
+tmux set-hook -g "after-new-window[$ORBLER_HOOK_IDX]" \
+  "run-shell -b '$CURRENT_DIR/scripts/pi_sidebar_toggle.sh sync'"
 
 # --- Migrations from older orbler versions ---
 # Hooks they put in slot 0
