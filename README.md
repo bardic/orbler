@@ -27,7 +27,7 @@ Most urgent first. Orbs, HUD order, and window tints all use this order.
 **TPM** (`~/.tmux.conf`):
 
 ```tmux
-set -g @plugin 'git@gitlab.com:openbracket/orbler.git'
+set -g @plugin 'bardic/orbler'
 set -g status-right '#{@pi_orbs} | %H:%M'
 ```
 

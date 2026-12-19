@@ -1,4 +1,4 @@
-module github.com/openbracket/orbler/sidebar
+module github.com/bardic/orbler/sidebar
 
 go 1.26.0
 
