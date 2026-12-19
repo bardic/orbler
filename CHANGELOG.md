@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- MIT license (was the Unlicense).
+- Codex CLI and Gemini CLI agent modules: state from their session
+  recordings, subagent labels for the sidebar, and project-directory
+  session lookup.
+- Sidebar release binaries: tagged releases ship `orbler-sidebar` for
+  Linux/macOS on amd64/arm64 with checksums, and `bin/install` downloads the
+  matching one (or builds from source when Go is available). The bash
+  sidebar renderer is gone; the sidebar is the Go app.
 - Sidebar polish: full-height layout with the help line pinned to the
   bottom, a real cursor and editing keys (arrows, ctrl+u/ctrl+w, paste) in
   the live filter, selection that follows its agent across refreshes and

@@ -36,10 +36,12 @@ case "$ACTION" in
   *) ACTION=window ;;
 esac
 
-# Prefer the interactive Bubble Tea sidebar; fall back to the bash renderer
-# until it has been built (make -C sidebar build).
+# The sidebar is the Go app; bin/install builds or downloads it.
 SIDEBAR="$CURRENT_DIR/../sidebar/bin/orbler-sidebar"
-[ -x "$SIDEBAR" ] || SIDEBAR="$CURRENT_DIR/pi_sidebar.sh"
+if [ ! -x "$SIDEBAR" ]; then
+  tmux display-message "orbler: sidebar not built - run bin/install" 2>/dev/null || true
+  exit 0
+fi
 
 # The client's current window (a run-shell has no client of its own).
 target=$(tmux display-message ${CLIENT:+-c "$CLIENT"} -p '#{session_name}:#{window_index}' 2>/dev/null || true)

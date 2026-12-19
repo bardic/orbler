@@ -4,6 +4,8 @@
 |-------------|-----------------|--------|
 | Pi          | `pi.sh`         | ✅     |
 | Claude Code | `claude.sh`     | ✅     |
+| Codex CLI   | `codex.sh`      | ✅     |
+| Gemini CLI  | `gemini.sh`     | ✅     |
 | OpenCode    | `opencode.sh`   | ✅     |
 | omp         | `omp.sh`        | ✅     |
 | Template    | `template.sh`   | 📝     |
@@ -18,11 +20,10 @@
 - Agent modules stay bash-3.2-safe (no associative arrays) and prefix private helpers `_<agent>_` (all modules are sourced into one shell); see `agents/template.sh` for the contract and the `lib.sh` helpers they get (`session_state`, `newest_jsonl`, `pid_*`).
 - `scripts/pi_hud.sh` is the one agent scan (parallel, urgency-sorted); the HUD, menu and grid all read it.
 - The omp hook's design and the live-probe findings: `docs/design/omp-2-design.md` (§0).
-- The sidebar has two renderers: the bash fallback `scripts/pi_sidebar.sh`
-  and the Bubble Tea app in `sidebar/` (`make -C sidebar build`);
-  `scripts/pi_sidebar_toggle.sh` prefers the binary. `pi_watcher.sh`
-  publishes `@pi_agent`/`@pi_detail` per pane and the `@pi_agents`
-  status-line summary.
+- The sidebar is the Bubble Tea app in `sidebar/` (`make -C sidebar build`,
+  or a release binary from GitHub); `scripts/pi_sidebar_toggle.sh` opens it.
+  `pi_watcher.sh` publishes `@pi_state`, `@pi_agent`, `@pi_detail` and
+  `@pi_subagents` per pane and the `@pi_agents` status-line summary.
 - One global sidebar comes from `scripts/pi_frame.sh`: a nested frame with
   the sidebar on the left and an inner tmux client on the right. The Go
   sidebar's jump targets the client attached to the agent's session (the

@@ -383,6 +383,81 @@ test_claude_subagents() {
   check_eq "claude: labels the running subagent" "find the parser" "$(claude_fn get_subagents "$sess")"
 }
 
+# ── Codex tests ────────────────────────────────────────────────
+
+test_codex() {
+  local home="$TMP_SESSIONS_DIR/codex"
+  local sess="$home/sessions/2026/01/01/rollout-root.jsonl"
+  mkdir -p "$home/sessions/2026/01/01"
+  local cwd
+  cwd=$(pwd)
+
+  codex_fn() {
+    CODEX_HOME="$home" bash -c \
+      'source "$1/scripts/lib.sh"; source "$1/agents/codex.sh"; "$2" "$3"' \
+      _ "$PROJECT_DIR" "$1" "$2"
+  }
+
+  cat > "$sess" <<JSON
+{"timestamp":"2026-01-01T00:00:00Z","type":"session_meta","payload":{"id":"root","cwd":"$cwd"}}
+{"timestamp":"2026-01-01T00:00:01Z","type":"event_msg","payload":{"type":"task_started"}}
+{"timestamp":"2026-01-01T00:00:02Z","type":"response_item","payload":{"type":"function_call","call_id":"c1"}}
+JSON
+  check_eq "codex: pending tool call -> working" working "$(codex_fn get_state "$sess")"
+
+  echo '{"timestamp":"2026-01-01T00:00:03Z","type":"response_item","payload":{"type":"function_call_output","call_id":"c1"}}' >> "$sess"
+  check_eq "codex: output arrived -> thinking" thinking "$(codex_fn get_state "$sess")"
+
+  echo '{"timestamp":"2026-01-01T00:00:04Z","type":"event_msg","payload":{"type":"task_complete","error":null}}' >> "$sess"
+  check_eq "codex: turn complete -> idle" idle "$(codex_fn get_state "$sess")"
+
+  # A subagent is a child rollout that names this thread as its parent.
+  cat > "$home/sessions/2026/01/01/rollout-child.jsonl" <<JSON
+{"timestamp":"2026-01-01T00:00:05Z","type":"session_meta","payload":{"id":"child","cwd":"$cwd","parent_thread_id":"root","agent_nickname":"worker"}}
+{"timestamp":"2026-01-01T00:00:06Z","type":"event_msg","payload":{"type":"task_started"}}
+JSON
+  check_eq "codex: lists the running subagent" worker "$(codex_fn get_subagents "$sess")"
+  check_eq "codex: idle with a running subagent -> background" background "$(codex_fn get_state "$sess")"
+  check_eq "codex: newest root session for the cwd" "$sess" "$(codex_fn get_session "$$")"
+}
+
+# ── Gemini tests ──────────────────────────────────────────────
+
+test_gemini() {
+  local home="$TMP_SESSIONS_DIR/gemini"
+  local chats="$home/.gemini/tmp/proj/chats"
+  mkdir -p "$chats"
+  local cwd
+  cwd=$(pwd)
+  local sess="$chats/session-2026-01-01T00-00-abcd1234.jsonl"
+  printf '{"projects":{"%s":"proj"}}\n' "$cwd" > "$home/.gemini/projects.json"
+
+  gemini_fn() {
+    GEMINI_CLI_HOME="$home" bash -c \
+      'source "$1/scripts/lib.sh"; source "$1/agents/gemini.sh"; "$2" "$3"' \
+      _ "$PROJECT_DIR" "$1" "$2"
+  }
+
+  cat > "$sess" <<JSON
+{"sessionId":"s1","projectHash":"x","kind":"main"}
+{"id":"m1","type":"user","content":"hi"}
+JSON
+  check_eq "gemini: user prompt -> thinking" thinking "$(gemini_fn get_state "$sess")"
+
+  echo '{"id":"m2","type":"gemini","content":"...","toolCalls":[{"id":"t1","name":"shell","status":"scheduled"}]}' >> "$sess"
+  check_eq "gemini: pending tool call -> working" working "$(gemini_fn get_state "$sess")"
+
+  echo '{"id":"m3","type":"gemini","content":"done"}' >> "$sess"
+  check_eq "gemini: finished turn -> idle" idle "$(gemini_fn get_state "$sess")"
+
+  # A subagent session lives under the parent's session id.
+  mkdir -p "$chats/s1"
+  echo '{"sessionId":"sub1","kind":"subagent","subagentMetadata":{"agentName":"researcher","parentSessionId":"s1"}}' > "$chats/s1/sub1.jsonl"
+  check_eq "gemini: lists the running subagent" researcher "$(gemini_fn get_subagents "$sess")"
+  check_eq "gemini: idle with a running subagent -> background" background "$(gemini_fn get_state "$sess")"
+  check_eq "gemini: finds the session by cwd" "$sess" "$(gemini_fn get_session "$$")"
+}
+
 # ── OpenCode tests ──────────────────────────────────────────────
 
 test_opencode_detect() {
@@ -428,7 +503,7 @@ run_module_tests() {
   echo "── Testing $module_name ──"
 
   # Drop the previous module's functions, as detect_agents.sh does
-  unset -f detect get_session get_state get_name get_detail
+  unset -f detect get_session get_state get_name get_detail get_subagents
   # shellcheck source=/dev/null
   source "$module_file"
 
@@ -440,6 +515,8 @@ run_module_tests() {
   case "$module_name" in
     pi)     test_pi_state_parsing ;;
     claude) test_claude_subagents ;;
+    codex)  test_codex ;;
+    gemini) test_gemini ;;
     opencode)
       test_opencode_detect
       test_opencode_state_parsing

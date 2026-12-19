@@ -27,9 +27,8 @@ FRAME="orbler-frame"
 ACTION="${1:-toggle}"
 CLIENT="${2:-}"
 
-# Same preference as pi_sidebar_toggle.sh.
+# The sidebar is the Go app; bin/install builds or downloads it.
 SIDEBAR="$CURRENT_DIR/../sidebar/bin/orbler-sidebar"
-[ -x "$SIDEBAR" ] || SIDEBAR="$CURRENT_DIR/pi_sidebar.sh"
 
 # Ours only when the wrapped session is recorded: a session that merely
 # reuses the name is left alone.
@@ -45,6 +44,10 @@ frame_client() {
 
 start_frame() {
   tmux has-session -t "$FRAME" 2>/dev/null && return 0
+  if [ ! -x "$SIDEBAR" ]; then
+    tmux display-message "orbler: sidebar not built - run bin/install" 2>/dev/null || true
+    return 0
+  fi
 
   local width inner size w h pane sock
   width=$(tmux_get @pi_sidebar_width "$ORBLER_DEFAULT_SIDEBAR_WIDTH")

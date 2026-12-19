@@ -51,6 +51,50 @@ for dep in "jq:session parsing falls back to grep (slower, less exact)" \
   command -v "${dep%%:*}" >/dev/null 2>&1 || echo "⚠️  ${dep%%:*} not found — ${dep#*:}"
 done
 
+# ── Sidebar binary ──────────────────────────────────────────────
+# The interactive sidebar is a Go app. Prefer a local build (it matches
+# this checkout); otherwise fetch the release asset for this platform.
+SIDEBAR_BIN="$PLUGIN_DIR/sidebar/bin/orbler-sidebar"
+if [ -x "$SIDEBAR_BIN" ]; then
+  echo "→ sidebar binary present"
+elif command -v go >/dev/null 2>&1; then
+  echo "→ building the sidebar (go)"
+  ( cd "$PLUGIN_DIR/sidebar" && make build ) || echo "⚠️  sidebar build failed"
+else
+  os=$(uname -s | tr '[:upper:]' '[:lower:]')
+  case "$os" in linux|darwin) ;; *) os="" ;; esac
+  arch=$(uname -m)
+  case "$arch" in x86_64|amd64) arch=amd64 ;; arm64|aarch64) arch=arm64 ;; *) arch="" ;; esac
+  base="https://github.com/bardic/orbler/releases/latest/download"
+  if [ -n "$os" ] && [ -n "$arch" ] && command -v curl >/dev/null 2>&1; then
+    echo "→ downloading the sidebar ($os/$arch)"
+    mkdir -p "$(dirname "$SIDEBAR_BIN")"
+    asset="orbler-sidebar_${os}_${arch}"
+    tmp="$SIDEBAR_BIN.tmp"
+    if curl -fsSL "$base/$asset" -o "$tmp"; then
+      want=$(curl -fsSL "$base/SHA256SUMS" 2>/dev/null | awk -v f="$asset" '$2 == f { print $1 }' || true)
+      if command -v sha256sum >/dev/null 2>&1; then
+        got=$(sha256sum "$tmp" | cut -d' ' -f1)
+      elif command -v shasum >/dev/null 2>&1; then
+        got=$(shasum -a 256 "$tmp" | cut -d' ' -f1)
+      else
+        got="$want"
+      fi
+      if [ -z "$want" ] || [ "$got" = "$want" ]; then
+        chmod +x "$tmp" && mv "$tmp" "$SIDEBAR_BIN"
+      else
+        rm -f "$tmp"
+        echo "⚠️  sidebar checksum mismatch - not installed"
+      fi
+    else
+      rm -f "$tmp"
+      echo "⚠️  sidebar download failed - install Go and run make -C sidebar build"
+    fi
+  else
+    echo "⚠️  sidebar not built - install Go and run make -C sidebar build"
+  fi
+fi
+
 # One manifest entry per agent: file(s) written + the sidecar dir they own.
 entries=()
 

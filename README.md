@@ -1,9 +1,9 @@
 # orbler
 
 A tmux plugin that shows what your coding agents are doing — pi, Claude Code,
-OpenCode, and omp — with orbs in the status bar, a HUD to jump to whichever one
-needs you, a live grid view, and an interactive sidebar pane with per-agent
-details.
+Codex CLI, Gemini CLI, OpenCode, and omp — with orbs in the status bar, a HUD
+to jump to whichever one needs you, a live grid view, and an interactive
+sidebar pane with per-agent details.
 
 ![Status bar with agent orbs](screenshots/status-bar.png)
 
@@ -44,6 +44,12 @@ The first load runs `bin/install` once — it sets script permissions, reports
 missing optional tools, and connects the state producers (omp hook, OpenCode
 plugin) for any agent it finds. Run `bin/install` again after updating orbler
 or installing a new agent.
+
+Requirements: tmux 3.x and bash; the popups (`prefix + a` HUD, `prefix + A`
+grid) need tmux 3.2+. Optional: fzf (popup HUD, a tmux menu is used without
+it), python3 (grid), jq (faster session parsing), the runtime of each agent
+you hook (bun for omp, node for OpenCode), and Go only for building the
+sidebar yourself — `bin/install` otherwise downloads a release binary.
 
 ## Usage
 
@@ -142,6 +148,8 @@ records it:
 |-------|-------------|------------|
 | pi | `pi` executable or `PI_CODING_AGENT=true` | session JSONL |
 | Claude Code | `claude` executable or `CLAUDE_CODE_ENTRYPOINT=cli` | session JSONL in `~/.claude/projects/` |
+| Codex CLI | `codex` executable | rollout JSONL in `~/.codex/sessions/` |
+| Gemini CLI | `gemini` executable or argv token | chat JSONL in `~/.gemini/tmp/` |
 | OpenCode | `opencode` executable | sidecars from orbler's OpenCode plugin |
 | omp | `omp` in the command line | state files from orbler's omp hook |
 
@@ -164,15 +172,15 @@ tests/test_agent_modules.sh    # modules + omp/opencode reducers + grid trimming
 (cd sidebar && go test ./...)  # sidebar model/parsing tests
 ```
 
-The interactive sidebar is a small Bubble Tea app in `sidebar/`. It's
-optional: `make -C sidebar build` produces `sidebar/bin/orbler-sidebar`, and
-`prefix + S` falls back to the bash renderer (`scripts/pi_sidebar.sh`) until
-it exists.
+The sidebar is a small Bubble Tea app in `sidebar/`. `make -C sidebar build`
+produces `sidebar/bin/orbler-sidebar`; `bin/install` builds it when Go is
+available, or downloads a release binary for your platform, and
+`prefix + S` runs it.
 
 To add an agent, copy `agents/template.sh`, implement `detect`, `get_session`,
-`get_state`, `get_name` (optionally `get_detail`) using `scripts/lib.sh`, then
-try `scripts/detect_agents.sh <pane_id>`.
+`get_state`, `get_name` (optionally `get_detail` and `get_subagents`) using
+`scripts/lib.sh`, then try `scripts/detect_agents.sh <pane_id>`.
 
 ## License
 
-[Unlicense](UNLICENSE) — public domain.
+[MIT](LICENSE).
