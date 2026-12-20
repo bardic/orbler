@@ -11,11 +11,12 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-// Layout: a header row, a rule, a footer row, and per agent a block (name,
-// path, one line per subagent) plus a blank separator.
+// Layout: a header row, a rule, a gap, a footer row, and per agent a block
+// (name, path, one line per subagent) plus a blank separator.
 const (
 	headerHeight = 1
 	ruleHeight   = 1
+	listGap      = 1 // breathing room under the rule
 	footerHeight = 1
 	blockHeight  = 3 // the smallest block: name, path, separator
 )
@@ -37,6 +38,7 @@ var (
 	selStyle    = lipgloss.NewStyle().Reverse(true)
 	mirrorStyle = lipgloss.NewStyle().Underline(true)
 	errStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("1"))
+	okStyle     = lipgloss.NewStyle().Foreground(lipgloss.Color("2"))
 
 	// ANSI colour indices, so the states follow the tmux theme.
 	stateStyles = map[string]lipgloss.Style{
@@ -78,10 +80,17 @@ func (m model) View() tea.View {
 func (m model) render() string {
 	w, h := m.viewWidth(), m.viewHeight()
 	lines := []string{m.header(w), m.rule(w)}
+	for i := 0; i < listGap; i++ {
+		lines = append(lines, "")
+	}
 
 	agents := m.visible()
 	if len(agents) == 0 {
-		lines = append(lines, m.empty(w)...)
+		e := m.empty(w)
+		for i := 0; i < max((m.listHeight()-len(e))/2, 0); i++ {
+			lines = append(lines, "")
+		}
+		lines = append(lines, e...)
 	} else {
 		used := 0
 		for i := m.offset; i < len(agents); i++ {
@@ -124,9 +133,9 @@ func (m model) header(w int) string {
 		left = titleStyle.Render(truncate(prompt+m.filter, avail))
 	default:
 		left = titleStyle.Render(fmt.Sprintf("AGENTS %d", len(m.agents)))
-		room := avail - ansi.StringWidth(left) - 1
+		room := avail - ansi.StringWidth(left) - ansi.StringWidth(hintSep)
 		if extra := m.headerExtra(room); extra != "" {
-			left += " " + extra
+			left += dimStyle.Render(hintSep) + extra
 		}
 	}
 
@@ -159,7 +168,7 @@ func (m model) headerExtra(room int) string {
 		add(errStyle.Render(fmt.Sprintf("!%d", n)))
 	}
 	if n := m.stateCount(stateIdle); n > 0 {
-		add(dimStyle.Render(fmt.Sprintf("●%d", n)))
+		add(okStyle.Render(fmt.Sprintf("●%d", n)))
 	}
 	if n := m.hiddenCount(); n > 0 {
 		add(dimStyle.Render(fmt.Sprintf("%d hidden", n)))
@@ -189,9 +198,14 @@ func blockLines(a agent) int {
 	return len(a.Subagents) + 3
 }
 
+// listTop is the row where the list starts.
+func (m model) listTop() int {
+	return headerHeight + ruleHeight + listGap
+}
+
 // listHeight is the lines between the rule and the footer.
 func (m model) listHeight() int {
-	return max(m.viewHeight()-headerHeight-ruleHeight-footerHeight, 0)
+	return max(m.viewHeight()-m.listTop()-footerHeight, 0)
 }
 
 // block renders one agent: orb, name and detail; its working directory
@@ -293,7 +307,7 @@ func fitPath(path string, w int) string {
 	return indent + truncateLeft(path, w-len(indent))
 }
 
-// empty fills the list area when there is nothing to show.
+// empty is the message shown when there is nothing to list.
 func (m model) empty(w int) []string {
 	msg, hint := "no agents", "open an agent pane"
 	switch {
@@ -305,7 +319,6 @@ func (m model) empty(w int) []string {
 		msg, hint = "all hidden", "H shows them again"
 	}
 	return []string{
-		"",
 		dimStyle.Render(truncate(indent+msg, w)),
 		dimStyle.Render(truncate(indent+hint, w)),
 	}

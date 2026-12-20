@@ -210,7 +210,7 @@ func TestRowAt(t *testing.T) {
 	m := newModel(time.Second)
 	m.agents = []agent{{}, {}, {}}
 	m.offset = 1
-	top := headerHeight + ruleHeight
+	top := m.listTop()
 	if i, ok := m.rowAt(top); !ok || i != 1 {
 		t.Errorf("first row = %d/%v, want 1/true", i, ok)
 	}
@@ -240,7 +240,7 @@ func TestSubagentLines(t *testing.T) {
 
 	// The first block is 5 lines (name, path, 2 subagents, separator), so
 	// the second starts right after it; the separator belongs to the first.
-	top := headerHeight + ruleHeight
+	top := m.listTop()
 	if i, ok := m.rowAt(top + 5); !ok || i != 1 {
 		t.Errorf("row after a tall block = %d/%v, want 1/true", i, ok)
 	}

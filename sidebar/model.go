@@ -437,7 +437,7 @@ func (m model) selected() (agent, bool) {
 
 // rowAt maps a mouse row to the agent block drawn there.
 func (m model) rowAt(y int) (int, bool) {
-	y -= headerHeight + ruleHeight
+	y -= m.listTop()
 	if y < 0 || y >= m.listHeight() {
 		return 0, false
 	}
