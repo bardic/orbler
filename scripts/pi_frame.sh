@@ -11,9 +11,10 @@
 #   client: #{client_name} from the key binding. start switches it into the
 #           frame; stop switches the client showing the frame back out.
 #
-# The inner tmux owns the prefix, so press it twice to reach the outer frame
-# (e.g. prefix prefix + F to leave again). The frame draws no status line:
-# the inner client keeps its own.
+# The inner tmux owns the session, so the frame takes the OTHER common
+# prefix (auto): one press of yours reaches the inner tmux, and the frame's
+# own prefix still gets you to the outer commands (e.g. prefix + F to leave).
+# The frame draws no status line: the inner client keeps its own.
 #
 
 set -euo pipefail
@@ -49,7 +50,7 @@ start_frame() {
     return 0
   fi
 
-  local width inner size w h pane sock
+  local width inner size w h pane sock my_prefix frame_prefix
   width=$(tmux_get @pi_sidebar_width "$ORBLER_DEFAULT_SIDEBAR_WIDTH")
   case "$width" in
     ''|*[!0-9]*|0) width="$ORBLER_DEFAULT_SIDEBAR_WIDTH" ;;
@@ -79,6 +80,19 @@ start_frame() {
   tmux new-session -d -s "$FRAME" -x "$w" -y "$h" \
     "unset TMUX; exec tmux -S $(printf '%q' "$sock") attach -t $(printf '%q' "$inner")"
   tmux set-option -t "$FRAME" @pi_frame_inner "$inner"
+  # A prefix of its own, so the user's prefix passes straight through to the
+  # inner tmux: auto picks the other of the two common ones.
+  my_prefix=$(tmux show-options -gv prefix 2>/dev/null || true)
+  frame_prefix=$(tmux_get @pi_frame_prefix "$ORBLER_DEFAULT_FRAME_PREFIX")
+  case "$frame_prefix" in
+    ''|auto)
+      case "$my_prefix" in
+        C-a) frame_prefix=C-b ;;
+        C-b) frame_prefix=C-a ;;
+        *)   frame_prefix=C-b ;;
+      esac ;;
+  esac
+  tmux set-option -t "$FRAME" prefix "$frame_prefix" 2>/dev/null || true
   # One status line is enough: the inner client draws its own.
   tmux set-option -t "$FRAME" status off
 

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The frame gets its own prefix (`@pi_frame_prefix`, `auto` picks the one
+  you don't use), so your prefix reaches the inner tmux with one press.
 - Sidebar look and feel: state-coloured names, a rule under the header and
   a header summary (errors, waiting, hidden, sort order), a token badge
   (`@pi_tokens`, reported by pi, Claude Code, Codex and Gemini), `s` to

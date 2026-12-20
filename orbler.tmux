@@ -36,6 +36,7 @@ tmux \
   set -goq @pi_sidebar_interval "$ORBLER_DEFAULT_SIDEBAR_INTERVAL" \; \
   set -goq @pi_sidebar_mode "$ORBLER_DEFAULT_SIDEBAR_MODE" \; \
   set -goq @pi_frame_key "$ORBLER_DEFAULT_FRAME_KEY" \; \
+  set -goq @pi_frame_prefix "$ORBLER_DEFAULT_FRAME_PREFIX" \; \
   set -goq @pi_hud_mode "$ORBLER_DEFAULT_HUD_MODE" \; \
   set -goq @pi_hud_height "$ORBLER_DEFAULT_HUD_HEIGHT" \; \
   set -goq @pi_orbs_max "$ORBLER_DEFAULT_ORBS_MAX" \; \

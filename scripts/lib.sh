@@ -31,6 +31,7 @@ ORBLER_DEFAULT_SIDEBAR_WIDTH=24    # @pi_sidebar_width: columns
 ORBLER_DEFAULT_SIDEBAR_INTERVAL=2  # @pi_sidebar_interval: seconds between checks
 ORBLER_DEFAULT_SIDEBAR_MODE=window # @pi_sidebar_mode: window | all
 ORBLER_DEFAULT_FRAME_KEY=F         # @pi_frame_key: one global sidebar via a nested frame
+ORBLER_DEFAULT_FRAME_PREFIX=auto   # @pi_frame_prefix: the frame's own prefix; auto = the unused one
 ORBLER_DEFAULT_WINDOW_BG_MODE=unseen
 ORBLER_DEFAULT_WINDOW_BG_ERROR="#fb4934"
 ORBLER_DEFAULT_WINDOW_BG_IDLE="#fabd2f"

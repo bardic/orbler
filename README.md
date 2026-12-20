@@ -83,10 +83,12 @@ left, and on the right a nested tmux client running the session you came
 from. You keep using tmux normally inside it, and the sidebar stays put
 across windows.
 
-Trade-offs: the inner tmux owns the prefix, so press it twice to reach the
-frame (`prefix prefix + F` leaves again); the frame hides its own status line
-so you don't get two. `@pi_sidebar_mode all` is the no-nesting alternative
-(one sidebar per window).
+Trade-offs: the frame takes the *other* common prefix (`@pi_frame_prefix`,
+`auto`: the one you don't use), so one press of your prefix goes straight to
+the inner tmux and the frame is reached with its own (with `C-a` as yours:
+`C-b + F` leaves again). The frame hides its own status line so you don't get
+two. `@pi_sidebar_mode all` is the no-nesting alternative (one sidebar per
+window).
 
 ### Sidebar selection on the tab
 
@@ -122,6 +124,7 @@ All optional. Set in `~/.tmux.conf` before the plugin loads.
 | `@pi_sidebar_interval` | `2` | seconds between sidebar checks |
 | `@pi_sidebar_mode` | `window` | `window` toggles the current window; `all` opens/closes every window and keeps new windows populated |
 | `@pi_frame_key` | `F` | global-sidebar (nested frame) key (after prefix) |
+| `@pi_frame_prefix` | `auto` | the frame's own prefix; `auto` = the one you don't use |
 | `@pi_hud_mode` | `popup` | `popup` (fzf) or `menu` (tmux menu) |
 | `@pi_hud_height` | `auto` | max HUD rows; `auto` fits up to 1/3 of screen |
 | `@pi_notify` | `1` | `0` disables desktop notifications |
