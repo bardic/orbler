@@ -178,6 +178,18 @@ get_subagents() {
   _gemini_running_subagents "$1"
 }
 
+# Optional module hook: context tokens of the last model message.
+get_tokens() {
+  has_cmd jq || return 0
+  tail -n "$SESSION_TAIL_LINES" "$1" 2>/dev/null | jq -R -r '
+    fromjson? // empty
+    | select(.type == "gemini")
+    | .tokens
+    | select(. != null)
+    | (.total // ((.input // 0) + (.output // 0)))
+  ' 2>/dev/null | tail -n1
+}
+
 get_name() {
   echo "gemini"
 }

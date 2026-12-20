@@ -87,6 +87,18 @@ get_detail() {
   format_subagent_count "$(_claude_running_subagents "$1")"
 }
 
+# Optional module hook: context tokens of the last assistant turn.
+get_tokens() {
+  has_cmd jq || return 0
+  tail -n "$SESSION_TAIL_LINES" "$1" 2>/dev/null | jq -rs '
+    [ .[] | select(.type == "assistant") | .message.usage // empty ] | last
+    | if . == null then empty
+      else ((.input_tokens // 0) + (.cache_creation_input_tokens // 0)
+            + (.cache_read_input_tokens // 0) + (.output_tokens // 0))
+      end
+  ' 2>/dev/null
+}
+
 # Optional module hook: one line per running subagent (the sidebar lists
 # them). The meta file names it when Claude Code records a description
 # there; otherwise its id is all there is.

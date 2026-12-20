@@ -61,3 +61,10 @@ get_name() {
 # get_subagents() {
 #   :
 # }
+
+# OPTIONAL: token count for the agent (context size, as the agent reports
+# it). Only called with ORBLER_DETAIL=1; digits only reach the caller.
+# Args: $1 = session, $2 = pane id
+# get_tokens() {
+#   :
+# }

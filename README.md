@@ -57,7 +57,7 @@ sidebar yourself — `bin/install` otherwise downloads a release binary.
 |-----|--------------|
 | `prefix + a` | Open the HUD — every agent, most urgent first. Enter jumps to it. |
 | `prefix + A` | Open the live grid — every agent pane in a box, `1`–`9` to jump, `q` to close. |
-| `prefix + S` | Toggle the sidebar pane — one block per agent with its running subagents and cwd. Interactive: `j`/`k` or the mouse wheel move, `enter` jumps, `/` filters (live, with editing), `q` closes; while focused the selected agent's window tab is marked, otherwise the list follows the active tab. |
+| `prefix + S` | Toggle the sidebar pane — one block per agent with its running subagents, token badge and cwd. Interactive: `j`/`k` or the mouse wheel move, `enter` jumps, `/` filters (live, with editing), `s` sorts, `x` hides (`H` shows all), `q` closes; while focused the selected agent's window tab is marked, otherwise the list follows the active tab. |
 | `prefix + F` | One global sidebar: wrap your tmux in a nested frame; press again to leave. |
 | `#{@pi_orbs}` | One orb per agent pane in the status bar (up to `@pi_orbs_max`, then `+`). |
 | `#{@pi_state_symbol} #{@pi_state}` | The active pane's own state (pane option, per client). |

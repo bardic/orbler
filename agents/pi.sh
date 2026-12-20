@@ -153,3 +153,16 @@ _pi_state_grep() {
 get_name() {
   echo "pi"
 }
+
+# Optional module hook: context tokens of the last message.
+get_tokens() {
+  has_cmd jq || return 0
+  tail -n "$SESSION_TAIL_LINES" "$1" 2>/dev/null | jq -rs '
+    [ .[] | select(.message.usage != null) | .message.usage ] | last
+    | if . == null then empty
+      else (.totalTokens
+            // ((.input // 0) + (.output // 0) + (.cacheRead // 0) + (.cacheWrite // 0)))
+      end
+    | select(. > 0)
+  ' 2>/dev/null
+}

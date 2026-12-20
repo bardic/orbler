@@ -210,16 +210,17 @@ func TestRowAt(t *testing.T) {
 	m := newModel(time.Second)
 	m.agents = []agent{{}, {}, {}}
 	m.offset = 1
-	if i, ok := m.rowAt(headerHeight); !ok || i != 1 {
+	top := headerHeight + ruleHeight
+	if i, ok := m.rowAt(top); !ok || i != 1 {
 		t.Errorf("first row = %d/%v, want 1/true", i, ok)
 	}
-	if i, ok := m.rowAt(headerHeight + blockHeight); !ok || i != 2 {
+	if i, ok := m.rowAt(top + blockHeight); !ok || i != 2 {
 		t.Errorf("second block = %d/%v, want 2/true", i, ok)
 	}
 	if _, ok := m.rowAt(0); ok {
 		t.Error("header row should not map to an agent")
 	}
-	if _, ok := m.rowAt(headerHeight + 2*blockHeight); ok {
+	if _, ok := m.rowAt(top + 2*blockHeight); ok {
 		t.Error("past the last agent should not map")
 	}
 }
@@ -239,11 +240,53 @@ func TestSubagentLines(t *testing.T) {
 
 	// The first block is 5 lines (name, path, 2 subagents, separator), so
 	// the second starts right after it; the separator belongs to the first.
-	if i, ok := m.rowAt(headerHeight + 5); !ok || i != 1 {
+	top := headerHeight + ruleHeight
+	if i, ok := m.rowAt(top + 5); !ok || i != 1 {
 		t.Errorf("row after a tall block = %d/%v, want 1/true", i, ok)
 	}
-	if i, ok := m.rowAt(headerHeight + 4); !ok || i != 0 {
+	if i, ok := m.rowAt(top + 4); !ok || i != 0 {
 		t.Errorf("separator row = %d/%v, want 0/true", i, ok)
+	}
+}
+
+func TestSortAndHide(t *testing.T) {
+	m := newModel(time.Second)
+	m.agents = []agent{
+		{PaneID: "%1", Name: "zeta", Cwd: "/b"},
+		{PaneID: "%2", Name: "alpha", Cwd: "/a"},
+	}
+	// Urgency keeps the watcher's order.
+	if got := m.visible(); got[0].Name != "zeta" {
+		t.Fatalf("urgency order = %v", got)
+	}
+	m.sort = sortName
+	if got := m.visible(); got[0].Name != "alpha" {
+		t.Errorf("name order = %v", got)
+	}
+	m.sort = sortPath
+	if got := m.visible(); got[0].Name != "alpha" {
+		t.Errorf("path order = %v", got)
+	}
+
+	m.hidden = map[string]bool{"%2": true}
+	if got := m.visible(); len(got) != 1 || got[0].Name != "zeta" {
+		t.Errorf("hidden filter = %v", got)
+	}
+}
+
+func TestTokenLabel(t *testing.T) {
+	cases := map[string]string{
+		"":        "",
+		"0":       "",
+		"950":     "950",
+		"12345":   "12.3k",
+		"12000":   "12k",
+		"1234567": "1.2M",
+	}
+	for in, want := range cases {
+		if got := tokenLabel(in); got != want {
+			t.Errorf("tokenLabel(%q) = %q, want %q", in, got, want)
+		}
 	}
 }
 

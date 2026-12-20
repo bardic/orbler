@@ -194,6 +194,18 @@ get_subagents() {
   _codex_running_subagents "$1"
 }
 
+# Optional module hook: tokens of the last model request.
+get_tokens() {
+  has_cmd jq || return 0
+  tail -n "$SESSION_TAIL_LINES" "$1" 2>/dev/null | jq -R -r '
+    fromjson? // empty
+    | select(.type == "event_msg" and .payload.type == "token_count")
+    | .payload.info
+    | select(. != null)
+    | (.last_token_usage.total_tokens // .total_token_usage.total_tokens // empty)
+  ' 2>/dev/null | tail -n1
+}
+
 get_name() {
   echo "codex"
 }

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Sidebar look and feel: state-coloured names, a rule under the header and
+  a header summary (errors, waiting, hidden, sort order), a token badge
+  (`@pi_tokens`, reported by pi, Claude Code, Codex and Gemini), `s` to
+  cycle sort (urgency/name/path) and `x`/`H` to hide and restore agents.
 - MIT license (was the Unlicense).
 - Codex CLI and Gemini CLI agent modules: state from their session
   recordings, subagent labels for the sidebar, and project-directory

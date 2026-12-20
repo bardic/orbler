@@ -284,6 +284,10 @@ test_pi_state_parsing() {
     check_eq "pi:grep fallback(${s%%:*}) -> ${s#*:}" "${s#*:}" \
       "$(_pi_state_grep "$TMP_SESSIONS_DIR/pi_${s%%:*}.jsonl" 2>/dev/null)"
   done
+
+  local tf="$TMP_SESSIONS_DIR/pi_tokens.jsonl"
+  echo '{"type":"message","timestamp":"2026-06-10T12:00:00Z","message":{"role":"assistant","stopReason":"stop","usage":{"input":100,"output":20,"cacheRead":5,"cacheWrite":0,"totalTokens":125}}}' > "$tf"
+  check_eq "pi:get_tokens from totalTokens" 125 "$(get_tokens "$tf" 2>/dev/null)"
 }
 
 # ── omp tests ────────────────────────────────────────────────────
@@ -381,6 +385,9 @@ test_claude_subagents() {
   check_eq "claude: running subagent → background" background "$(claude_fn get_state "$sess")"
   check_eq "claude: counts only running, non-stale subagents" "+1 subagent" "$(claude_fn get_detail "$sess")"
   check_eq "claude: labels the running subagent" "find the parser" "$(claude_fn get_subagents "$sess")"
+
+  echo '{"type":"assistant","timestamp":"2026-01-01T00:00:02Z","message":{"role":"assistant","usage":{"input_tokens":10,"cache_creation_input_tokens":20,"cache_read_input_tokens":90,"output_tokens":5}}}' >> "$sess"
+  check_eq "claude: context tokens of the last turn" 125 "$(claude_fn get_tokens "$sess")"
 }
 
 # ── Codex tests ────────────────────────────────────────────────
@@ -419,6 +426,8 @@ JSON
   check_eq "codex: lists the running subagent" worker "$(codex_fn get_subagents "$sess")"
   check_eq "codex: idle with a running subagent -> background" background "$(codex_fn get_state "$sess")"
   check_eq "codex: newest root session for the cwd" "$sess" "$(codex_fn get_session "$$")"
+  echo '{"timestamp":"2026-01-01T00:00:07Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"total_tokens":4321}}}}' >> "$sess"
+  check_eq "codex: tokens from token_count" 4321 "$(codex_fn get_tokens "$sess")"
 }
 
 # ── Gemini tests ──────────────────────────────────────────────
@@ -456,6 +465,8 @@ JSON
   check_eq "gemini: lists the running subagent" researcher "$(gemini_fn get_subagents "$sess")"
   check_eq "gemini: idle with a running subagent -> background" background "$(gemini_fn get_state "$sess")"
   check_eq "gemini: finds the session by cwd" "$sess" "$(gemini_fn get_session "$$")"
+  echo '{"id":"m4","type":"gemini","content":"more","tokens":{"input":100,"output":20,"total":120}}' >> "$sess"
+  check_eq "gemini: tokens from the last message" 120 "$(gemini_fn get_tokens "$sess")"
 }
 
 # ── OpenCode tests ──────────────────────────────────────────────
@@ -503,7 +514,7 @@ run_module_tests() {
   echo "── Testing $module_name ──"
 
   # Drop the previous module's functions, as detect_agents.sh does
-  unset -f detect get_session get_state get_name get_detail get_subagents
+  unset -f detect get_session get_state get_name get_detail get_subagents get_tokens
   # shellcheck source=/dev/null
   source "$module_file"
 

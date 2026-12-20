@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -10,12 +11,13 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-// Layout: one header row, one footer row, and per agent a 2-line block plus
-// a blank separator.
+// Layout: a header row, a rule, a footer row, and per agent a block (name,
+// path, one line per subagent) plus a blank separator.
 const (
 	headerHeight = 1
+	ruleHeight   = 1
 	footerHeight = 1
-	blockHeight  = 3
+	blockHeight  = 3 // the smallest block: name, path, separator
 )
 
 // Sizes and text shared by the model and the renderer.
@@ -35,7 +37,24 @@ var (
 	selStyle    = lipgloss.NewStyle().Reverse(true)
 	mirrorStyle = lipgloss.NewStyle().Underline(true)
 	errStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("1"))
+
+	// ANSI colour indices, so the states follow the tmux theme.
+	stateStyles = map[string]lipgloss.Style{
+		stateError:      lipgloss.NewStyle().Foreground(lipgloss.Color("1")).Bold(true),
+		stateIdle:       lipgloss.NewStyle().Foreground(lipgloss.Color("2")).Bold(true),
+		stateBackground: lipgloss.NewStyle().Foreground(lipgloss.Color("4")).Bold(true),
+		stateWorking:    lipgloss.NewStyle().Foreground(lipgloss.Color("3")).Bold(true),
+		stateThinking:   lipgloss.NewStyle().Foreground(lipgloss.Color("5")).Bold(true),
+	}
 )
+
+// stateStyle is the name style for a state, bold for unknown ones.
+func stateStyle(state string) lipgloss.Style {
+	if s, ok := stateStyles[state]; ok {
+		return s
+	}
+	return titleStyle
+}
 
 // View declares the whole UI state: Bubble Tea brings the renderer, the
 // alternate screen and the synchronized updates; the cursor, focus reports
@@ -54,10 +73,11 @@ func (m model) View() tea.View {
 	return v
 }
 
-// render fills the pane exactly: header, list padded to the bottom, footer.
+// render fills the pane exactly: header, rule, list padded to the bottom,
+// footer.
 func (m model) render() string {
 	w, h := m.viewWidth(), m.viewHeight()
-	lines := []string{m.header(w)}
+	lines := []string{m.header(w), m.rule(w)}
 
 	agents := m.visible()
 	if len(agents) == 0 {
@@ -85,26 +105,74 @@ func (m model) render() string {
 	return strings.Join(append(lines, m.footer(w)), "\n")
 }
 
-// header is the title row: the agent count, or the filter being typed or
-// applied, with the selected position on the right.
+// header is the title row: the agent count (or the filter) with a summary,
+// and the selected position on the right.
 func (m model) header(w int) string {
+	right := m.position()
+	rw := ansi.StringWidth(right)
+	avail := w
+	if right != "" && rw+1 < w {
+		avail = w - rw - 1
+	}
+
 	var left string
 	switch {
 	case m.editing:
 		shown, _ := m.inputLayout()
-		left = prompt + shown
+		left = titleStyle.Render(prompt + shown)
 	case m.filter != "":
-		left = prompt + m.filter
+		left = titleStyle.Render(truncate(prompt+m.filter, avail))
 	default:
-		left = fmt.Sprintf("AGENTS %d", len(m.agents))
+		left = titleStyle.Render(fmt.Sprintf("AGENTS %d", len(m.agents)))
+		room := avail - ansi.StringWidth(left) - 1
+		if extra := m.headerExtra(room); extra != "" {
+			left += " " + extra
+		}
 	}
 
-	right := m.position()
-	lw, rw := ansi.StringWidth(left), ansi.StringWidth(right)
-	if gap := w - lw - rw; right == "" || gap < 1 {
-		return titleStyle.Render(truncate(left, w))
+	lw := ansi.StringWidth(left)
+	if right == "" || lw+rw+1 > w {
+		return truncate(left, w)
 	}
-	return titleStyle.Render(left) + strings.Repeat(" ", w-lw-rw) + dimStyle.Render(right)
+	return left + strings.Repeat(" ", w-lw-rw) + dimStyle.Render(right)
+}
+
+// headerExtra summarizes the list within room cells: how many failed or are
+// waiting on you, hidden agents, and the order when it is not urgency.
+// Segments that do not fit are dropped whole.
+func (m model) headerExtra(room int) string {
+	var out string
+	add := func(s string) {
+		sep := 0
+		if out != "" {
+			sep = ansi.StringWidth(hintSep)
+		}
+		if ansi.StringWidth(out)+sep+ansi.StringWidth(s) > room {
+			return
+		}
+		if out != "" {
+			out += dimStyle.Render(hintSep)
+		}
+		out += s
+	}
+	if n := m.stateCount(stateError); n > 0 {
+		add(errStyle.Render(fmt.Sprintf("!%d", n)))
+	}
+	if n := m.stateCount(stateIdle); n > 0 {
+		add(dimStyle.Render(fmt.Sprintf("●%d", n)))
+	}
+	if n := m.hiddenCount(); n > 0 {
+		add(dimStyle.Render(fmt.Sprintf("%d hidden", n)))
+	}
+	if m.sort != sortUrgency {
+		add(dimStyle.Render(m.sort.String()))
+	}
+	return out
+}
+
+// rule is the dim line under the header.
+func (m model) rule(w int) string {
+	return dimStyle.Render(strings.Repeat("─", max(w, 0)))
 }
 
 // position is the selected agent's place in the list.
@@ -121,24 +189,26 @@ func blockLines(a agent) int {
 	return len(a.Subagents) + 3
 }
 
-// listHeight is the lines between header and footer.
+// listHeight is the lines between the rule and the footer.
 func (m model) listHeight() int {
-	return max(m.viewHeight()-headerHeight-footerHeight, 0)
+	return max(m.viewHeight()-headerHeight-ruleHeight-footerHeight, 0)
 }
 
-// block renders one agent: orb, name and detail; its working directory;
-// one line per running subagent; and a blank separator. The cursor is
-// reversed while the sidebar is focused, and underlined when it merely
-// mirrors the active tab.
+// block renders one agent: orb, name and detail; its working directory
+// with the token badge; one line per running subagent; and a blank
+// separator. The cursor is reversed while the sidebar is focused, and
+// underlined when it merely mirrors the active tab.
 func (m model) block(a agent, current bool, w int) []string {
 	sym := a.Symbol
 	if sym == "" {
 		sym = defaultSymbol(a.State)
 	}
-	name := sym + " " + a.Name
 	detail := detailSuffix(a.Detail)
 
-	body := []string{name + detail, fitPath(shortenHome(a.Cwd), w)}
+	body := []string{
+		sym + " " + a.Name + detail,
+		pathLine(shortenHome(a.Cwd), tokenLabel(a.Tokens), w),
+	}
 	for i, sub := range a.Subagents {
 		conn := "├"
 		if i == len(a.Subagents)-1 {
@@ -156,23 +226,59 @@ func (m model) block(a agent, current bool, w int) []string {
 		}
 	case current:
 		// Blurred: this is the active tab, not our selection.
-		lines = append(lines,
-			mirrorStyle.Render(truncate(body[0], w)),
-			dimStyle.Render(body[1]))
-		for _, l := range body[2:] {
-			lines = append(lines, dimStyle.Render(l))
+		lines = append(lines, mirrorStyle.Render(truncate(body[0], w)))
+		for _, l := range body[1:] {
+			lines = append(lines, dimStyle.Render(truncate(l, w)))
 		}
 	default:
-		head := truncate(titleStyle.Render(name), w)
+		head := truncate(sym+" "+stateStyle(a.State).Render(a.Name), w)
 		if detail != "" {
-			head = truncate(titleStyle.Render(name)+dimStyle.Render(detail), w)
+			head = truncate(sym+" "+stateStyle(a.State).Render(a.Name)+dimStyle.Render(detail), w)
 		}
-		lines = append(lines, head, dimStyle.Render(body[1]))
-		for _, l := range body[2:] {
-			lines = append(lines, dimStyle.Render(l))
+		lines = append(lines, head)
+		for _, l := range body[1:] {
+			lines = append(lines, dimStyle.Render(truncate(l, w)))
 		}
 	}
 	return append(lines, "")
+}
+
+// pathLine is the indented path with the token badge on the right; the path
+// keeps its end when space runs short.
+func pathLine(path, tokens string, w int) string {
+	pathW := w
+	if tokens != "" {
+		pathW = max(w-ansi.StringWidth(tokens)-1, 1)
+	}
+	line := fitPath(path, pathW)
+	if tokens == "" {
+		return line
+	}
+	pad := w - ansi.StringWidth(line) - ansi.StringWidth(tokens)
+	if pad < 1 {
+		return line
+	}
+	return line + strings.Repeat(" ", pad) + tokens
+}
+
+// tokenLabel shortens a token count for the badge: 950, 12.3k, 1.2M.
+func tokenLabel(n string) string {
+	v, err := strconv.Atoi(n)
+	if err != nil || v <= 0 {
+		return ""
+	}
+	f := float64(v)
+	unit := ""
+	switch {
+	case v >= 1_000_000:
+		f, unit = f/1e6, "M"
+	case v >= 1_000:
+		f, unit = f/1e3, "k"
+	}
+	if unit == "" {
+		return strconv.Itoa(v)
+	}
+	return strings.TrimSuffix(fmt.Sprintf("%.1f", f), ".0") + unit
 }
 
 // fitPath indents a path and keeps its end when it does not fit: the tail of
@@ -190,11 +296,13 @@ func fitPath(path string, w int) string {
 // empty fills the list area when there is nothing to show.
 func (m model) empty(w int) []string {
 	msg, hint := "no agents", "open an agent pane"
-	if m.query() != "" {
+	switch {
+	case m.query() != "" && m.editing:
+		msg, hint = "no matches", "esc cancels"
+	case m.query() != "":
 		msg, hint = "no matches", "esc clears the filter"
-		if m.editing {
-			hint = "esc cancels"
-		}
+	case m.hiddenCount() > 0:
+		msg, hint = "all hidden", "H shows them again"
 	}
 	return []string{
 		"",

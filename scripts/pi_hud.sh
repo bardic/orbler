@@ -49,7 +49,7 @@ main() {
     [ -s "$tmpdir/$pane_id" ] || continue
     mark=""
     [ "$active" = "1" ] && mark="*"
-    while IFS=: read -r agent_name _ state detail _subagents; do
+    while IFS=: read -r agent_name _ state detail _subagents _tokens; do
       [ -z "$agent_name" ] && continue
       # e.g. "🔵 background (claude +2 subagents) | main:1.0* | ~/src"
       label="$(get_symbol "$state") $state ($agent_name${detail:+ $detail}) | $target$mark | ${cwd/#"$HOME"/"~"}"

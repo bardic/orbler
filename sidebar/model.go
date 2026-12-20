@@ -1,6 +1,7 @@
 package main
 
 import (
+	"sort"
 	"strings"
 	"time"
 	"unicode"
@@ -18,14 +19,48 @@ type agentsMsg struct {
 	err       error
 }
 
+// sortMode is how the list is ordered.
+type sortMode int
+
+const (
+	sortUrgency sortMode = iota // the watcher's order: most urgent first
+	sortName
+	sortPath
+)
+
+func (s sortMode) String() string {
+	switch s {
+	case sortName:
+		return "name"
+	case sortPath:
+		return "path"
+	default:
+		return "urgency"
+	}
+}
+
+// next cycles urgency → name → path.
+func (s sortMode) next() sortMode {
+	switch s {
+	case sortUrgency:
+		return sortName
+	case sortName:
+		return sortPath
+	default:
+		return sortUrgency
+	}
+}
+
 type model struct {
 	agents   []agent
-	cursor   int    // index into visible()
-	offset   int    // first visible block
-	filter   string // applied filter
-	input    []rune // filter being edited, previewed live
-	inputPos int    // cursor in input, in runes
-	editing  bool   // typing a filter
+	cursor   int             // index into visible()
+	offset   int             // first visible block
+	filter   string          // applied filter
+	input    []rune          // filter being edited, previewed live
+	inputPos int             // cursor in input, in runes
+	editing  bool            // typing a filter
+	sort     sortMode        // list order
+	hidden   map[string]bool // pane ids hidden from the list
 	width    int
 	height   int
 	interval time.Duration
@@ -40,6 +75,7 @@ func newModel(interval time.Duration) model {
 		width:    defaultWidth,
 		height:   defaultHeight,
 		focused:  true,
+		hidden:   map[string]bool{},
 	}
 }
 
@@ -165,6 +201,38 @@ func (m *model) mirror() {
 	}
 }
 
+// toggleHide hides the selected agent (or brings it back); H clears them
+// all. Hidden is by pane id, so it survives refreshes and reorders.
+func (m *model) toggleHide() {
+	a, ok := m.selected()
+	if !ok {
+		return
+	}
+	if m.hidden == nil {
+		m.hidden = map[string]bool{}
+	}
+	if m.hidden[a.PaneID] {
+		delete(m.hidden, a.PaneID)
+	} else {
+		m.hidden[a.PaneID] = true
+	}
+}
+
+func (m model) hiddenCount() int {
+	return len(m.hidden)
+}
+
+// stateCount is how many listed agents are in state.
+func (m model) stateCount(state string) int {
+	n := 0
+	for _, a := range m.visible() {
+		if a.State == state {
+			n++
+		}
+	}
+	return n
+}
+
 // syncTint mirrors the selection onto the tmux tab of its window, so
 // window-status-format can tint it (@pi_sidebar_sel). Only a focused sidebar
 // tints: once you leave it, the marker is dropped and the list follows the
@@ -224,6 +292,17 @@ func (m model) updateKey(msg tea.KeyPressMsg) (model, tea.Cmd) {
 		m.input = []rune(m.filter)
 		m.inputPos = len(m.input)
 		m.editing = true
+	case "s":
+		sel := ""
+		if a, ok := m.selected(); ok {
+			sel = a.PaneID
+		}
+		m.sort = m.sort.next()
+		m.follow(sel)
+	case "x":
+		m.toggleHide()
+	case "H":
+		m.hidden = map[string]bool{}
 	case "esc":
 		m.filter = ""
 		m.cursor, m.offset = 0, 0
@@ -318,23 +397,34 @@ func (m model) query() string {
 	return m.filter
 }
 
-// visible is agents filtered by the current query, case-insensitively,
-// matching anything shown for an agent.
+// visible is agents after hiding and filtering (case-insensitively, on
+// anything shown for an agent), in the chosen order.
 func (m model) visible() []agent {
-	q := m.query()
-	if q == "" {
-		return m.agents
-	}
-	f := strings.ToLower(q)
-	var out []agent
+	q := strings.ToLower(m.query())
+	out := make([]agent, 0, len(m.agents))
 	for _, a := range m.agents {
-		hay := strings.ToLower(strings.Join(
-			[]string{a.Name, a.State, a.Detail, a.Target, a.Cwd, strings.Join(a.Subagents, " ")}, " "))
-		if strings.Contains(hay, f) {
-			out = append(out, a)
+		if m.hidden[a.PaneID] {
+			continue
 		}
+		if q != "" && !strings.Contains(a.search(), q) {
+			continue
+		}
+		out = append(out, a)
+	}
+	switch m.sort {
+	case sortName:
+		sort.SliceStable(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	case sortPath:
+		sort.SliceStable(out, func(i, j int) bool { return out[i].Cwd < out[j].Cwd })
 	}
 	return out
+}
+
+// search is everything shown for an agent, lowercased for the filter.
+func (a agent) search() string {
+	return strings.ToLower(strings.Join(
+		[]string{a.Name, a.State, a.Detail, a.Target, a.Cwd,
+			strings.Join(a.Subagents, " ")}, " "))
 }
 
 func (m model) selected() (agent, bool) {
@@ -347,7 +437,7 @@ func (m model) selected() (agent, bool) {
 
 // rowAt maps a mouse row to the agent block drawn there.
 func (m model) rowAt(y int) (int, bool) {
-	y -= headerHeight
+	y -= headerHeight + ruleHeight
 	if y < 0 || y >= m.listHeight() {
 		return 0, false
 	}

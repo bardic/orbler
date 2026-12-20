@@ -3,9 +3,10 @@
 # pi_states.sh — state of every agent pane given on the command line.
 #
 # Usage: pi_states.sh <pane_id>...
-# Output: pane_id:agent:state:detail:subagents (one line per pane that runs
-#   an agent), nothing for panes without an agent. detail is empty unless
-#   ORBLER_DETAIL=1; subagents is \x1e-joined records of running subagents.
+# Output: pane_id:agent:state:detail:subagents:tokens (one line per pane
+#   that runs an agent), nothing for panes without an agent. detail is
+#   empty unless ORBLER_DETAIL=1; subagents is \x1e-joined records of
+#   running subagents; tokens is the agent's token count.
 #
 # One bash process for all panes: avoids the fork+lib.sh+agent-module
 # load that pi_state.sh repeats per pane.
@@ -50,6 +51,7 @@ agent=""
 state=""
 detail=""
 subagents=""
+tokens=""
 for pane in "$@"; do
   pid=$(_pid_of "$pane")
   if [ -z "$pid" ]; then
@@ -57,15 +59,15 @@ for pane in "$@"; do
   fi
   ORBLER_PANE_PID="$pid"
   export ORBLER_PANE_PID
-  # detect_agents.sh: agent:session:state[:detail:subagents]. The session
-  # path is dropped; detail and subagents are separator-free, see
-  # detect_agents.sh.
+  # detect_agents.sh: agent:session:state[:detail:subagents:tokens]. The
+  # session path is dropped; detail, subagents and tokens are
+  # separator-free, see detect_agents.sh.
   line=$("$CURRENT_DIR/detect_agents.sh" --first "$pane" 2>/dev/null | head -n1 || true)
   unset ORBLER_PANE_PID
   [ -z "$line" ] && continue
-  IFS=: read -r agent _ state detail subagents <<< "$line"
+  IFS=: read -r agent _ state detail subagents tokens <<< "$line"
   [ "${state:-none}" != "none" ] || continue
-  printf '%s:%s:%s:%s:%s\n' "$pane" "$agent" "$state" "$detail" "$subagents"
+  printf '%s:%s:%s:%s:%s:%s\n' "$pane" "$agent" "$state" "$detail" "$subagents" "$tokens"
 done
 
 exit 0

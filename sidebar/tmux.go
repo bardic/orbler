@@ -42,6 +42,7 @@ type pane struct {
 	Cwd          string
 	WindowID     string
 	Subagents    string
+	Tokens       string
 	Active       bool // the active pane of its window
 	WindowActive bool // its window is the session's current one
 }
@@ -57,6 +58,7 @@ type agent struct {
 	Cwd          string
 	WindowID     string
 	Subagents    []string // one label per running subagent
+	Tokens       string   // context token count, as the agent reports it
 	Active       bool
 	WindowActive bool
 }
@@ -84,7 +86,8 @@ const paneFormat = "#{pane_id}" + fieldSep +
 	"#{window_id}" + fieldSep +
 	"#{pane_active}" + fieldSep +
 	"#{window_active}" + fieldSep +
-	"#{@pi_subagents}"
+	"#{@pi_subagents}" + fieldSep +
+	"#{@pi_tokens}"
 
 // listPanes reads every pane's orbler options and focus flags in ONE tmux
 // call.
@@ -124,6 +127,7 @@ func parsePanes(out string) []pane {
 			Active:       at(8) == "1",
 			WindowActive: at(9) == "1",
 			Subagents:    at(10),
+			Tokens:       at(11),
 		})
 	}
 	return panes
@@ -146,6 +150,7 @@ func agentsFrom(panes []pane) []agent {
 			Cwd:          p.Cwd,
 			WindowID:     p.WindowID,
 			Subagents:    records(p.Subagents),
+			Tokens:       p.Tokens,
 			Active:       p.Active,
 			WindowActive: p.WindowActive,
 		})

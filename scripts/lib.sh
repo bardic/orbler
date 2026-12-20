@@ -85,16 +85,18 @@ set_pane_state() {
   fi
 }
 
-# Store a pane's agent name, HUD detail and running subagents as @pi_agent /
-# @pi_detail / @pi_subagents (one tmux call). Empty values are written as
-# empty options: the pane's @pi_state is what marks it as an agent pane, so
-# nothing reads them afterwards. @pi_subagents is \x1e-separated records.
-# Written by the watcher; read by the sidebar.
+# Store a pane's agent name, HUD detail, running subagents and token count
+# as @pi_agent / @pi_detail / @pi_subagents / @pi_tokens (one tmux call).
+# Empty values are written as empty options: the pane's @pi_state is what
+# marks it as an agent pane, so nothing reads them afterwards.
+# @pi_subagents is \x1e-separated records. Written by the watcher; read by
+# the sidebar.
 set_pane_meta() {
-  local pane_id="$1" agent="${2:-}" detail="${3:-}" subagents="${4:-}"
+  local pane_id="$1" agent="${2:-}" detail="${3:-}" subagents="${4:-}" tokens="${5:-}"
   tmux set-option -pq -t "$pane_id" @pi_agent "$agent" \; \
        set-option -pq -t "$pane_id" @pi_detail "$detail" \; \
-       set-option -pq -t "$pane_id" @pi_subagents "$subagents" 2>/dev/null || true
+       set-option -pq -t "$pane_id" @pi_subagents "$subagents" \; \
+       set-option -pq -t "$pane_id" @pi_tokens "$tokens" 2>/dev/null || true
 }
 
 # ── Agent states ─────────────────────────────────────────────────────────────

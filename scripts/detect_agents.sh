@@ -3,12 +3,12 @@
 # detect_agents.sh — detect coding agents in a process tree
 #
 # Usage: detect_agents.sh [--first] <pane_id>
-# Output: agent_type:session_file:state[:detail:subagents]
+# Output: agent_type:session_file:state[:detail:subagents:tokens]
 #   (one line per agent found; --first stops after the first, for callers
 #   that only need one)
-#   detail and subagents are only produced with ORBLER_DETAIL=1 (see
-#   get_detail / get_subagents in modules). subagents is one record per
-#   running subagent, joined with \x1e.
+#   detail, subagents and tokens are only produced with ORBLER_DETAIL=1
+#   (see get_detail / get_subagents / get_tokens in modules). subagents is
+#   one record per running subagent, joined with \x1e; tokens is a count.
 #
 
 set -euo pipefail
@@ -68,7 +68,7 @@ get_pane_pids() {
 }
 
 # The module contract (agents/template.sh)
-MODULE_FUNCS="detect get_session get_state get_name get_detail get_subagents"
+MODULE_FUNCS="detect get_session get_state get_name get_detail get_subagents get_tokens"
 
 # One field for the caller: drop empty records, strip the separators the
 # output format itself uses, and join the rest with \x1e.
@@ -85,7 +85,7 @@ _records() {
 }
 
 main() {
-  local pids module agent_name session state detail subagents
+  local pids module agent_name session state detail subagents tokens
   pids=$(get_pane_pids)
   [ -z "$pids" ] && return
 
@@ -105,12 +105,13 @@ main() {
     state="none"
     detail=""
     subagents=""
+    tokens=""
     if [ -n "$session" ]; then
       # The pane id lets a module read the rendered screen (e.g. Claude
       # Code's "N shells still running" footer)
       state=$(get_state "$session" "$PANE_ID" 2>/dev/null || echo "none")
-      # Optional detail and subagent records (the HUD, status summary and
-      # sidebar's extra signal), only when the caller asks for them
+      # Optional detail, subagent records and token count (the HUD, status
+      # summary and sidebar's extra signal), only when the caller asks
       if [ "${ORBLER_DETAIL:-0}" = "1" ]; then
         if type get_detail >/dev/null 2>&1; then
           detail=$(get_detail "$session" "$PANE_ID" 2>/dev/null || true)
@@ -119,12 +120,16 @@ main() {
         if type get_subagents >/dev/null 2>&1; then
           subagents=$(get_subagents "$session" "$PANE_ID" 2>/dev/null | _records || true)
         fi
+        if type get_tokens >/dev/null 2>&1; then
+          tokens=$(get_tokens "$session" "$PANE_ID" 2>/dev/null || true)
+          tokens="${tokens//[^0-9]/}"
+        fi
       fi
     fi
 
     if [ "${ORBLER_DETAIL:-0}" = "1" ]; then
       # Fixed field count so an empty detail can't shift subagents into it.
-      echo "${agent_name}:${session}:${state}:${detail}:${subagents}"
+      echo "${agent_name}:${session}:${state}:${detail}:${subagents}:${tokens}"
     else
       echo "${agent_name}:${session}:${state}"
     fi

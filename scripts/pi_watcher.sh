@@ -72,6 +72,7 @@ declare -A PANE_STATE=()      # pane_id → state, agent panes only
 declare -A PANE_AGENT=()      # pane_id → agent name
 declare -A PANE_DETAIL=()     # pane_id → HUD detail ("" when not computed)
 declare -A PANE_SUBAGENTS=()  # pane_id → \x1e-joined running subagent records
+declare -A PANE_TOKENS=()     # pane_id → token count
 declare -A LAST_NOTIFIED=()   # pane_id → epoch seconds
 declare -A STATE_SYMBOL=()   # state → @pi_state_symbol_<state>
 declare -A WINDOW_BG=()      # state → @pi_window_bg_<state>
@@ -272,8 +273,8 @@ update_window_colors() {
 # from its output transitioned to "none".
 poll() {
   local snapshot="$1" mode="$2"
-  local -A next=() next_agent=() next_detail=() next_sub=() states=() agents=() details=() subs=()
-  local pane _wid unseen _bg pane_pid state prev agent detail subagents
+  local -A next=() next_agent=() next_detail=() next_sub=() next_tokens=() states=() agents=() details=() subs=() toks=()
+  local pane _wid unseen _bg pane_pid state prev agent detail subagents tokens
   local -a check_panes=() check_pids=()
   UNSEEN=()
   while read -r pane _wid unseen _bg pane_pid; do
@@ -291,12 +292,13 @@ poll() {
     ORBLER_PANE_PIDS="${ORBLER_PANE_PIDS:+$ORBLER_PANE_PIDS }$pair"
   done
 
-  while IFS=: read -r pane agent state detail subagents; do
+  while IFS=: read -r pane agent state detail subagents tokens; do
     [ -z "$pane" ] && continue
     states[$pane]="$state"
     agents[$pane]="$agent"
     details[$pane]="$detail"
     subs[$pane]="$subagents"
+    toks[$pane]="$tokens"
   done < <(ORBLER_DETAIL=1 "$CURRENT_DIR/pi_states.sh" "${check_panes[@]}" 2>/dev/null || true)
 
   local pane
@@ -305,6 +307,7 @@ poll() {
     agent="${agents[$pane]:-}"
     detail="${details[$pane]:-}"
     subagents="${subs[$pane]:-}"
+    tokens="${toks[$pane]:-}"
     prev="${PANE_STATE[$pane]:-none}"
     if [ "$state" != "$prev" ]; then
       set_pane_state "$pane" "$state" "${STATE_SYMBOL[$state]:-}"
@@ -313,14 +316,16 @@ poll() {
     if [ "$PANE_META_INIT" -eq 0 ] \
       || [ "$agent" != "${PANE_AGENT[$pane]:-}" ] \
       || [ "$detail" != "${PANE_DETAIL[$pane]:-}" ] \
-      || [ "$subagents" != "${PANE_SUBAGENTS[$pane]:-}" ]; then
-      set_pane_meta "$pane" "$agent" "$detail" "$subagents"
+      || [ "$subagents" != "${PANE_SUBAGENTS[$pane]:-}" ] \
+      || [ "$tokens" != "${PANE_TOKENS[$pane]:-}" ]; then
+      set_pane_meta "$pane" "$agent" "$detail" "$subagents" "$tokens"
     fi
     if [ "$state" != "none" ]; then
       next[$pane]="$state"
       next_agent[$pane]="$agent"
       next_detail[$pane]="$detail"
       next_sub[$pane]="$subagents"
+      next_tokens[$pane]="$tokens"
     fi
   done
 
@@ -329,11 +334,13 @@ poll() {
   PANE_AGENT=()
   PANE_DETAIL=()
   PANE_SUBAGENTS=()
+  PANE_TOKENS=()
   for pane in "${!next[@]}"; do
     PANE_STATE[$pane]="${next[$pane]}"
     PANE_AGENT[$pane]="${next_agent[$pane]}"
     PANE_DETAIL[$pane]="${next_detail[$pane]}"
     PANE_SUBAGENTS[$pane]="${next_sub[$pane]}"
+    PANE_TOKENS[$pane]="${next_tokens[$pane]}"
   done
   PANE_META_INIT=1
 }
