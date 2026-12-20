@@ -51,7 +51,10 @@ fi
 # ── Go (sidebar) ────────────────────────────────────────────────────────────
 echo "go"
 if command -v go >/dev/null 2>&1; then
+  # The inner shell expands $1: it is the sidebar dir passed as an argument.
+  # shellcheck disable=SC2016
   check "gofmt sidebar" bash -c 'test -z "$(cd "$1" && gofmt -l .)"' _ "$PROJECT_DIR/sidebar"
+  # shellcheck disable=SC2016
   check "go vet sidebar" bash -c 'cd "$1" && go vet ./...' _ "$PROJECT_DIR/sidebar"
 else
   skip "go" "not installed"
